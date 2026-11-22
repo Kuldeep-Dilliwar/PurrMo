@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -107,6 +111,7 @@ fun StudioScreen(
     onSetMuteAudio: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
     onStartRender: () -> Unit,
+    onMinimizeRender: () -> Unit,
     onCancelRender: () -> Unit,
     onDismissError: () -> Unit,
     onClearVideo: () -> Unit,
@@ -117,6 +122,25 @@ fun StudioScreen(
 ) {
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.share_chooser_title)
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = {
+            // Start background foreground service render regardless of notification grant
+            onStartRender()
+        },
+    )
+
+    val triggerRenderWithNotificationCheck: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onStartRender()
+        }
+    }
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -131,9 +155,10 @@ fun StudioScreen(
         )
     }
 
-    if (uiState.renderState is RenderState.Rendering) {
+    if (uiState.renderState is RenderState.Rendering && !uiState.isRenderDialogMinimized) {
         RenderProgressDialog(
             progress = uiState.renderState.progress,
+            onMinimize = onMinimizeRender,
             onCancel = onCancelRender,
         )
     }
@@ -165,7 +190,7 @@ fun StudioScreen(
                 onSelectSmoothness = onSelectSmoothness,
                 onSetMuteAudio = onSetMuteAudio,
                 onSetPreviewMode = onSetPreviewMode,
-                onStartRender = onStartRender,
+                onStartRender = triggerRenderWithNotificationCheck,
                 onDismissError = onDismissError,
                 onSaveToGallery = onSaveToGallery,
                 onShareClip = { clip ->

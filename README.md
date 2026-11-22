@@ -44,6 +44,7 @@ Anyone can install **PurrMo** directly on their Android device (Android 7.0+ / A
   - **Before / After Comparison**: Instant Media3 ExoPlayer toggle between your trimmed original clip and the freshly rendered PurrMo result.
 - **Built-In Sample Cat Clip**: Tap **Try Sample Cat Clip** on first launch to procedurally encode a real 2-second 30fps animated kitten MP4 on-device and test the full optical-flow pipeline immediately.
 - **On-Device My Clips Gallery**: Room-backed local gallery with thumbnails, speed badges, full-screen playback modal, rename, delete, one-tap **Save to Android Gallery** (`Movies/PurrMo` via `MediaStore`), and native Android **Share Sheet** support.
+- **Background & Screen-Off Rendering + Cute Notifications**: Powered by an Android Foreground Service (`mediaProcessing`) with a safe time-bounded wake lock, so you can switch apps or lock your screen while PurrMo weaves frames. Includes a live cat-icon progress notification with a quick Cancel button, plus a cute high-priority *"Meow! Your PurrMo is purr-fectly ready!"* alert with your video thumbnail that opens straight to your finished clip.
 - **Privacy & Play Policy Friendly**: Uses the zero-permission Android Photo Picker (`PickVisualMedia`), scoped `MediaStore` export, and 100% on-device GPU processing.
 
 ---

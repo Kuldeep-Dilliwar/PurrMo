@@ -8,13 +8,19 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -38,11 +44,13 @@ import kotlin.math.roundToInt
 
 /**
  * Dreamy strawberry-milk modal overlay shown during optical-flow & GLES 3.0 rendering, featuring
- * a floating sleepy kitten illustration, paw-print progress bar, live frame stats, and safe Cancel.
+ * a floating sleepy kitten illustration, paw-print progress bar, live frame stats, background
+ * minimize option, and safe Cancel.
  */
 @Composable
 fun RenderProgressDialog(
     progress: RenderProgress,
+    onMinimize: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val floatTransition = rememberInfiniteTransition(label = "cat_float")
@@ -57,8 +65,8 @@ fun RenderProgressDialog(
     )
 
     Dialog(
-        onDismissRequest = { /* Keep modal locked until finished or user explicitly taps Cancel */ },
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        onDismissRequest = onMinimize,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
     ) {
         Surface(
             shape = RoundedCornerShape(30.dp),
@@ -80,12 +88,12 @@ fun RenderProgressDialog(
                     contentDescription = stringResource(R.string.cd_rendering_illustration),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(152.dp)
+                        .size(144.dp)
                         .offset(y = bobOffsetY.dp)
                         .clip(RoundedCornerShape(28.dp)),
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = stringResource(R.string.render_title),
@@ -94,7 +102,7 @@ fun RenderProgressDialog(
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
                     text = progress.stageLabel,
@@ -103,7 +111,7 @@ fun RenderProgressDialog(
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 PawProgressMeter(progress = progress.fraction)
 
@@ -116,7 +124,50 @@ fun RenderProgressDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Reassuring background / screen-off notice pill
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.render_background_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                FilledTonalButton(
+                    onClick = onMinimize,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("run_in_background_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_run_in_background),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
                     onClick = onCancel,

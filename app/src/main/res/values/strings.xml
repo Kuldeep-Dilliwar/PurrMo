@@ -40,11 +40,20 @@
     <string name="cd_rendering_illustration">Sleepy kitten stretching during slow-motion rendering</string>
     <string name="cd_empty_gallery_illustration">Kitten peeking out of a pink film clapperboard box</string>
 
-    <!-- Rendering Sheet -->
+    <!-- Rendering Sheet & Background Notifications -->
     <string name="render_title">Weaving Silky Frames…</string>
     <string name="render_subtitle">Computing dense optical flow &amp; GLES 3.0 bidirectional warp</string>
+    <string name="render_background_hint">Safe to switch apps or lock your screen — PurrMo will meow when it\'s ready!</string>
+    <string name="action_run_in_background">Hide &amp; Run in Background</string>
     <string name="action_cancel_render">Cancel Render</string>
     <string name="status_render_cancelled">Render cancelled gently.</string>
+    <string name="notif_channel_progress_name">Slow-Mo Rendering</string>
+    <string name="notif_channel_progress_desc">Live optical-flow progress while PurrMo renders in the background</string>
+    <string name="notif_channel_complete_name">PurrMo Ready Alerts</string>
+    <string name="notif_channel_complete_desc">Cute alerts when your slow-motion clip finishes rendering</string>
+    <string name="notif_progress_title">PurrMo is weaving silky frames… 🐾</string>
+    <string name="notif_complete_title">Meow! Your PurrMo is purr-fectly ready! 🎀</string>
+    <string name="notif_error_title">Aww, PurrMo hit a little hairball 🐾</string>
 
     <!-- Export & Share -->
     <string name="result_ready_title">Purr-fect Slow Motion Ready!</string>

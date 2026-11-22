@@ -9,14 +9,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ClipRepository
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
-import com.example.engine.RenderCancelledException
 import com.example.engine.RenderProgress
 import com.example.engine.SampleCatClipGenerator
-import com.example.engine.SlowMoVideoProcessor
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.VideoMetadata
-import kotlinx.coroutines.Job
+import com.example.service.RenderJobRequest
+import com.example.service.RenderServiceController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +24,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class PreviewMode {
     ORIGINAL,
@@ -50,6 +48,7 @@ data class StudioUiState(
     val muteAudio: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.ORIGINAL,
     val renderState: RenderState = RenderState.Idle,
+    val isRenderDialogMinimized: Boolean = false,
     val darkThemeEnabled: Boolean = false,
     val snackbarMessage: String? = null,
 ) {
@@ -75,15 +74,32 @@ class PurrMoViewModel(
             initialValue = emptyList(),
         )
 
-    private var renderJob: Job? = null
-    private val cancelFlag = AtomicBoolean(false)
+    init {
+        viewModelScope.launch {
+            RenderServiceController.renderState.collect { serviceState ->
+                _uiState.update { current ->
+                    val becameCompleted = serviceState is RenderState.Completed &&
+                        current.renderState !is RenderState.Completed
+                    current.copy(
+                        renderState = serviceState,
+                        previewMode = if (becameCompleted) PreviewMode.PURRMO else current.previewMode,
+                        isRenderDialogMinimized = if (serviceState !is RenderState.Rendering) {
+                            false
+                        } else {
+                            current.isRenderDialogMinimized
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     fun loadVideo(uri: Uri) {
         viewModelScope.launch {
+            RenderServiceController.resetIfNotRendering()
             _uiState.update {
                 it.copy(
                     isLoadingVideo = true,
-                    renderState = RenderState.Idle,
                     previewMode = PreviewMode.ORIGINAL,
                 )
             }
@@ -97,7 +113,6 @@ class PurrMoViewModel(
                         trimEndMs = metadata.durationMs,
                         muteAudio = if (!metadata.hasAudio) true else it.muteAudio,
                         previewMode = PreviewMode.ORIGINAL,
-                        renderState = RenderState.Idle,
                     )
                 }
             } catch (t: Throwable) {
@@ -114,6 +129,7 @@ class PurrMoViewModel(
     fun loadSampleCatClip() {
         if (_uiState.value.isGeneratingSample || _uiState.value.isLoadingVideo) return
         viewModelScope.launch {
+            RenderServiceController.resetIfNotRendering()
             _uiState.update { it.copy(isGeneratingSample = true) }
             try {
                 val sampleUri = SampleCatClipGenerator.getOrCreateSampleClip(getApplication())
@@ -127,7 +143,6 @@ class PurrMoViewModel(
                         trimEndMs = metadata.durationMs,
                         muteAudio = true,
                         previewMode = PreviewMode.ORIGINAL,
-                        renderState = RenderState.Idle,
                     )
                 }
             } catch (t: Throwable) {
@@ -146,32 +161,24 @@ class PurrMoViewModel(
         val minSpan = 500L.coerceAtMost(video.durationMs)
         val clampedStart = startMs.coerceIn(0L, (video.durationMs - minSpan).coerceAtLeast(0L))
         val clampedEnd = endMs.coerceIn(clampedStart + minSpan, video.durationMs)
+        RenderServiceController.resetIfNotRendering()
         _uiState.update {
             it.copy(
                 trimStartMs = clampedStart,
                 trimEndMs = clampedEnd,
-                renderState = if (it.renderState is RenderState.Completed) RenderState.Idle else it.renderState,
                 previewMode = PreviewMode.ORIGINAL,
             )
         }
     }
 
     fun selectSpeedPreset(preset: SpeedPreset) {
-        _uiState.update {
-            it.copy(
-                speedPreset = preset,
-                renderState = if (it.renderState is RenderState.Completed) RenderState.Idle else it.renderState,
-            )
-        }
+        RenderServiceController.resetIfNotRendering()
+        _uiState.update { it.copy(speedPreset = preset) }
     }
 
     fun selectSmoothnessPreset(preset: SmoothnessPreset) {
-        _uiState.update {
-            it.copy(
-                smoothnessPreset = preset,
-                renderState = if (it.renderState is RenderState.Completed) RenderState.Idle else it.renderState,
-            )
-        }
+        RenderServiceController.resetIfNotRendering()
+        _uiState.update { it.copy(smoothnessPreset = preset) }
     }
 
     fun setMuteAudio(muted: Boolean) {
@@ -183,14 +190,13 @@ class PurrMoViewModel(
     }
 
     fun clearSourceVideo() {
-        cancelRender()
+        RenderServiceController.resetIfNotRendering()
         _uiState.update {
             it.copy(
                 sourceVideo = null,
                 trimStartMs = 0L,
                 trimEndMs = 0L,
                 previewMode = PreviewMode.ORIGINAL,
-                renderState = RenderState.Idle,
             )
         }
     }
@@ -200,111 +206,46 @@ class PurrMoViewModel(
         val source = state.sourceVideo ?: return
         if (state.renderState is RenderState.Rendering) return
 
-        cancelFlag.set(false)
-        renderJob?.cancel()
+        _uiState.update { it.copy(isRenderDialogMinimized = false) }
+        RenderServiceController.startRender(
+            context = getApplication(),
+            request = RenderJobRequest(
+                inputUri = source.uri,
+                displayName = source.displayName,
+                trimStartMs = state.trimStartMs,
+                trimEndMs = state.trimEndMs,
+                speedPreset = state.speedPreset,
+                smoothnessPreset = state.smoothnessPreset,
+                muteAudio = state.muteAudio || !source.hasAudio,
+            ),
+        )
+    }
 
-        renderJob = viewModelScope.launch {
-            val timestamp = System.currentTimeMillis()
-            val clipsDir = MediaExportHelper.getClipsDirectory(getApplication())
-            val outVideo = File(clipsDir, "purrmo_$timestamp.mp4")
-            val outThumb = File(clipsDir, "purrmo_${timestamp}_thumb.jpg")
-
-            _uiState.update {
-                it.copy(
-                    renderState = RenderState.Rendering(
-                        RenderProgress(
-                            fraction = 0.01f,
-                            currentSourceFrame = 0,
-                            estimatedSourceFrames = 1,
-                            generatedOutputFrames = 0,
-                            stageLabel = "Preparing optical-flow studio…",
-                        ),
-                    ),
-                )
-            }
-
-            try {
-                val result = SlowMoVideoProcessor.processVideo(
-                    context = getApplication(),
-                    inputUri = source.uri,
-                    outputFile = outVideo,
-                    thumbnailFile = outThumb,
-                    trimStartMs = state.trimStartMs,
-                    trimEndMs = state.trimEndMs,
-                    speedPreset = state.speedPreset,
-                    smoothnessPreset = state.smoothnessPreset,
-                    muteAudio = state.muteAudio || !source.hasAudio,
-                    isCancelled = cancelFlag,
-                    onProgress = { progress ->
-                        _uiState.update { current ->
-                            if (current.renderState is RenderState.Rendering) {
-                                current.copy(renderState = RenderState.Rendering(progress))
-                            } else {
-                                current
-                            }
-                        }
-                    },
-                )
-
-                val clipTitle = "${source.displayName} (${state.speedPreset.label})"
-                val entity = SlowMoClipEntity(
-                    title = clipTitle,
-                    filePath = result.outputFilePath,
-                    thumbnailPath = result.thumbnailPath,
-                    speedFactor = state.speedPreset.factor,
-                    qualityPreset = state.smoothnessPreset.displayName,
-                    originalDurationMs = result.originalTrimDurationMs,
-                    outputDurationMs = result.outputDurationMs,
-                    width = result.outputWidth,
-                    height = result.outputHeight,
-                    fps = result.fps,
-                    savedToGallery = false,
-                )
-                val insertedId = repository.insertClip(entity)
-                val savedEntity = entity.copy(id = insertedId)
-
-                _uiState.update {
-                    it.copy(
-                        renderState = RenderState.Completed(savedEntity),
-                        previewMode = PreviewMode.PURRMO,
-                    )
-                }
-            } catch (_: RenderCancelledException) {
-                _uiState.update {
-                    it.copy(
-                        renderState = RenderState.Idle,
-                        snackbarMessage = "Render cancelled gently.",
-                    )
-                }
-            } catch (t: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        renderState = RenderState.Error(
-                            t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness.",
-                        ),
-                    )
-                }
-            }
+    fun minimizeRenderDialog() {
+        _uiState.update {
+            it.copy(
+                isRenderDialogMinimized = true,
+                snackbarMessage = "Rendering in background — PurrMo will meow when it's ready!",
+            )
         }
     }
 
+    fun expandRenderDialog() {
+        _uiState.update { it.copy(isRenderDialogMinimized = false) }
+    }
+
     fun cancelRender() {
-        cancelFlag.set(true)
-        renderJob?.cancel()
-        renderJob = null
+        RenderServiceController.requestCancel(getApplication())
         _uiState.update {
-            if (it.renderState is RenderState.Rendering) {
-                it.copy(renderState = RenderState.Idle, snackbarMessage = "Render cancelled gently.")
-            } else {
-                it
-            }
+            it.copy(
+                isRenderDialogMinimized = false,
+                snackbarMessage = "Render cancelled gently.",
+            )
         }
     }
 
     fun dismissRenderError() {
-        _uiState.update {
-            if (it.renderState is RenderState.Error) it.copy(renderState = RenderState.Idle) else it
-        }
+        RenderServiceController.resetIfNotRendering()
     }
 
     fun saveClipToAndroidGallery(clip: SlowMoClipEntity) {
@@ -316,19 +257,14 @@ class PurrMoViewModel(
             )
             if (saved) {
                 repository.markSavedToGallery(clip.id)
-                _uiState.update { current ->
-                    val updatedRender = when (val rs = current.renderState) {
-                        is RenderState.Completed -> if (rs.clip.id == clip.id) {
-                            RenderState.Completed(rs.clip.copy(savedToGallery = true))
-                        } else {
-                            rs
-                        }
-                        else -> rs
-                    }
-                    current.copy(
-                        renderState = updatedRender,
-                        snackbarMessage = "Saved to Movies/PurrMo in your Gallery!",
+                val current = RenderServiceController.renderState.value
+                if (current is RenderState.Completed && current.clip.id == clip.id) {
+                    RenderServiceController.updateState(
+                        RenderState.Completed(current.clip.copy(savedToGallery = true)),
                     )
+                }
+                _uiState.update {
+                    it.copy(snackbarMessage = "Saved to Movies/PurrMo in your Gallery!")
                 }
             } else {
                 _uiState.update {
@@ -341,31 +277,30 @@ class PurrMoViewModel(
     fun renameClip(id: Long, newTitle: String) {
         viewModelScope.launch {
             repository.renameClip(id, newTitle)
-            _uiState.update { current ->
-                val updatedRender = when (val rs = current.renderState) {
-                    is RenderState.Completed -> if (rs.clip.id == id) {
-                        RenderState.Completed(rs.clip.copy(title = newTitle.trim()))
-                    } else {
-                        rs
-                    }
-                    else -> rs
-                }
-                current.copy(renderState = updatedRender, snackbarMessage = "Clip renamed.")
+            val current = RenderServiceController.renderState.value
+            if (current is RenderState.Completed && current.clip.id == id) {
+                RenderServiceController.updateState(
+                    RenderState.Completed(current.clip.copy(title = newTitle.trim())),
+                )
             }
+            _uiState.update { it.copy(snackbarMessage = "Clip renamed.") }
         }
     }
 
     fun deleteClip(clip: SlowMoClipEntity) {
         viewModelScope.launch {
             repository.deleteClip(clip)
-            _uiState.update { current ->
-                val updatedRender = when (val rs = current.renderState) {
-                    is RenderState.Completed -> if (rs.clip.id == clip.id) RenderState.Idle else rs
-                    else -> rs
-                }
-                current.copy(
-                    renderState = updatedRender,
-                    previewMode = if (updatedRender is RenderState.Idle) PreviewMode.ORIGINAL else current.previewMode,
+            val current = RenderServiceController.renderState.value
+            if (current is RenderState.Completed && current.clip.id == clip.id) {
+                RenderServiceController.updateState(RenderState.Idle)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    previewMode = if (current is RenderState.Completed && current.clip.id == clip.id) {
+                        PreviewMode.ORIGINAL
+                    } else {
+                        state.previewMode
+                    },
                     snackbarMessage = "Clip deleted.",
                 )
             }
