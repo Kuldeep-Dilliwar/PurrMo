@@ -1,0 +1,6 @@
+{
+  "name": "PurrMo",
+  "description": "A strawberry-milk cat-themed Material 3 slow-motion video studio powered by dense optical flow and OpenGL ES 3.0 bidirectional frame warping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

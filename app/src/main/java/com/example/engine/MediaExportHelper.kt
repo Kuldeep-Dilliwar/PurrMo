@@ -1,0 +1,219 @@
+package com.example.engine
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+object MediaExportHelper {
+
+    suspend fun inspectVideo(context: Context, uri: Uri): VideoMetadata = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        var hasAudio = false
+        var detectedFps = 30
+
+        try {
+            retriever.setDataSource(context, uri)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(500L) ?: 2000L
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()?.coerceAtLeast(16) ?: 480
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()?.coerceAtLeast(16) ?: 640
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, uri, null)
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("video/") && fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        detectedFps = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }
+                            .getOrElse {
+                                runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrDefault(30)
+                            }.coerceIn(15, 60)
+                    } else if (mime.startsWith("audio/")) {
+                        hasAudio = true
+                    }
+                }
+            } finally {
+                runCatching { extractor.release() }
+            }
+
+            // Extract 8 lightweight filmstrip thumbnails across the clip
+            val thumbCount = 8
+            val thumbnails = mutableListOf<Bitmap>()
+            for (i in 0 until thumbCount) {
+                val timeUs = ((durationMs * i) / thumbCount.coerceAtLeast(1)) * 1000L
+                val raw = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            120,
+                            120,
+                        )
+                    } else {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?.let { Bitmap.createScaledBitmap(it, 96, 96, true) }
+                    }
+                }.getOrNull()
+                if (raw != null) thumbnails.add(raw)
+            }
+
+            VideoMetadata(
+                uri = uri,
+                displayName = resolveDisplayName(context, uri),
+                durationMs = durationMs,
+                width = width,
+                height = height,
+                rotation = rotation,
+                fps = detectedFps,
+                hasAudio = hasAudio,
+                filmstripThumbnails = thumbnails,
+            )
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    fun resolveDisplayName(context: Context, uri: Uri): String {
+        if (uri.scheme == "content") {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                val name = cursor.getString(idx)
+                                if (!name.isNullOrBlank()) return name.substringBeforeLast('.')
+                            }
+                        }
+                    }
+            }
+        }
+        return uri.lastPathSegment?.substringBeforeLast('.')?.ifBlank { "PurrMo Clip" } ?: "PurrMo Clip"
+    }
+
+    suspend fun saveThumbnailForVideo(context: Context, videoFile: File, outThumbFile: File): String =
+        withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(videoFile.absolutePath)
+                val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        0L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        480,
+                        480,
+                    )
+                } else {
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                if (frame != null) {
+                    FileOutputStream(outThumbFile).use { fos ->
+                        frame.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                    }
+                    frame.recycle()
+                    return@withContext outThumbFile.absolutePath
+                }
+            } catch (_: Throwable) {
+                // ignore thumbnail extraction errors gracefully
+            } finally {
+                runCatching { retriever.release() }
+            }
+            ""
+        }
+
+    /**
+     * Saves a rendered MP4 clip to the public Android Gallery (`Movies/PurrMo`) via MediaStore
+     * without requiring broad storage permissions.
+     */
+    suspend fun saveToAndroidGallery(
+        context: Context,
+        sourceFile: File,
+        displayTitle: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists()) return@withContext false
+
+        val safeTitle = displayTitle
+            .replace(Regex("[^a-zA-Z0-9 _-]"), "")
+            .trim()
+            .ifBlank { "PurrMo_${System.currentTimeMillis()}" }
+        val fileName = "$safeTitle.mp4"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/PurrMo")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext false
+            try {
+                resolver.openOutputStream(uri)?.use { outStream ->
+                    FileInputStream(sourceFile).use { inStream ->
+                        inStream.copyTo(outStream)
+                    }
+                } ?: return@withContext false
+
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+                true
+            } catch (_: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                false
+            }
+        } else {
+            val outDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "PurrMo")
+            outDir.mkdirs()
+            val target = File(outDir, fileName)
+            runCatching {
+                sourceFile.copyTo(target, overwrite = true)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    /**
+     * Launches the standard Android Share Sheet using FileProvider for zero-permission secure sharing.
+     */
+    fun shareClip(context: Context, sourceFile: File, chooserTitle: String) {
+        if (!sourceFile.exists()) return
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            sourceFile,
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+    }
+
+    fun getClipsDirectory(context: Context): File {
+        return File(context.filesDir, "purrmo_clips").apply { mkdirs() }
+    }
+}

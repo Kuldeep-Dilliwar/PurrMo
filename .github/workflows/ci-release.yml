@@ -1,0 +1,175 @@
+name: PurrMo Android CI & Free APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish a public GitHub Release with direct APK download"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Release tag (e.g., v1.0.0 — required if publishing a release manually)"
+        type: string
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purrmo-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_test:
+    name: Build, Test & Package APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses & ensure API 36 platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Prepare debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=PurrMo Debug,O=PurrMo,C=US"
+          fi
+
+      - name: Run unit tests (Optical Flow & core logic)
+        run: gradle :app:testDebugUnitTest --tests "com.example.DenseOpticalFlowTest" --tests "com.example.ExampleUnitTest"
+
+      - name: Build installable Debug APK
+        run: gradle :app:assembleDebug
+
+      - name: Build signed Release APK & AAB (when release keystore secrets are configured)
+        id: release_build
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Release signing secrets detected — building signed release APK and AAB..."
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+            export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
+            gradle :app:assembleRelease :app:bundleRelease
+            rm -f my-upload-key.jks
+            echo "has_signed_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release keystore secrets configured — using installable debug APK for free distribution."
+            echo "has_signed_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage downloadable APK & SHA-256 checksum
+        run: |
+          mkdir -p dist
+          if [ "${{ steps.release_build.outputs.has_signed_release }}" = "true" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/PurrMo.apk
+            if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
+              cp app/build/outputs/bundle/release/app-release.aab dist/PurrMo.aab
+            fi
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk dist/PurrMo.apk
+          fi
+          (cd dist && sha256sum PurrMo.apk > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload PurrMo APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PurrMo-Android-APK
+          path: dist/
+          retention-days: 30
+
+  publish_release:
+    name: Publish Free Direct-Download Release
+    needs: build_and_test
+    runs-on: ubuntu-latest
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == true)
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PurrMo-Android-APK
+          path: dist
+
+      - name: Determine release tag & rename APK
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ github.event.inputs.release_tag }}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG="v1.0.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          mv dist/PurrMo.apk "dist/PurrMo-${TAG}.apk"
+          (cd dist && sha256sum "PurrMo-${TAG}.apk" > SHA256SUMS.txt)
+
+      - name: Create GitHub Release with direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "PurrMo ${{ steps.meta.outputs.tag }} — Free Slow-Mo Cat Studio"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ### Download PurrMo Free for Android
+
+            Silky optical-flow slow-motion videos powered by headless OpenGL ES 3.0 bidirectional pixel warping, wrapped in a Strawberry Milk & Blush Pink cat studio — 100% free of cost, just like how cats look cute free of cost.
+
+            #### How to Install
+            1. Download **`PurrMo-${{ steps.meta.outputs.tag }}.apk`** from the **Assets** section below.
+            2. Open the downloaded `.apk` on your Android phone (Android 7.0 / API 24 or higher).
+            3. If prompted, allow **Install unknown apps** for your browser or file manager.
+            4. Tap **Install**, pick any video (or tap **Try Sample Cat Clip**), and make it purr in slow motion!
+          files: |
+            dist/PurrMo-*.apk
+            dist/*.aab
+            dist/SHA256SUMS.txt

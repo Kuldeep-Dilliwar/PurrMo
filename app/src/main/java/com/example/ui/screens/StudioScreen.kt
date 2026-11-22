@@ -1,0 +1,963 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.SlowMoClipEntity
+import com.example.engine.MediaExportHelper
+import com.example.engine.SmoothnessPreset
+import com.example.engine.SpeedPreset
+import com.example.ui.components.RenderProgressDialog
+import com.example.ui.components.TrimFilmstripBar
+import com.example.ui.components.VideoPlayerStage
+import com.example.ui.components.formatDurationMs
+import com.example.ui.viewmodel.PreviewMode
+import com.example.ui.viewmodel.RenderState
+import com.example.ui.viewmodel.StudioUiState
+import java.io.File
+
+@Composable
+fun StudioScreen(
+    uiState: StudioUiState,
+    recentClips: List<SlowMoClipEntity>,
+    onPickVideo: (Uri) -> Unit,
+    onTrySampleClip: () -> Unit,
+    onUpdateTrim: (Long, Long) -> Unit,
+    onSelectSpeed: (SpeedPreset) -> Unit,
+    onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSetMuteAudio: (Boolean) -> Unit,
+    onSetPreviewMode: (PreviewMode) -> Unit,
+    onStartRender: () -> Unit,
+    onCancelRender: () -> Unit,
+    onDismissError: () -> Unit,
+    onClearVideo: () -> Unit,
+    onSaveToGallery: (SlowMoClipEntity) -> Unit,
+    onOpenGalleryTab: () -> Unit,
+    onSelectRecentClip: (SlowMoClipEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val shareTitle = stringResource(R.string.share_chooser_title)
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) onPickVideo(uri)
+        },
+    )
+
+    val launchVideoPicker = {
+        videoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+        )
+    }
+
+    if (uiState.renderState is RenderState.Rendering) {
+        RenderProgressDialog(
+            progress = uiState.renderState.progress,
+            onCancel = onCancelRender,
+        )
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        if (uiState.sourceVideo == null) {
+            StudioZeroStateHero(
+                isLoadingVideo = uiState.isLoadingVideo,
+                isGeneratingSample = uiState.isGeneratingSample,
+                recentClips = recentClips,
+                onPickVideoClick = launchVideoPicker,
+                onTrySampleClick = onTrySampleClip,
+                onOpenGalleryTab = onOpenGalleryTab,
+                onSelectRecentClip = onSelectRecentClip,
+            )
+        } else {
+            BackHandler(enabled = uiState.renderState !is RenderState.Rendering) {
+                onClearVideo()
+            }
+            StudioEditorContent(
+                uiState = uiState,
+                onChangeVideo = launchVideoPicker,
+                onBackToHome = onClearVideo,
+                onUpdateTrim = onUpdateTrim,
+                onSelectSpeed = onSelectSpeed,
+                onSelectSmoothness = onSelectSmoothness,
+                onSetMuteAudio = onSetMuteAudio,
+                onSetPreviewMode = onSetPreviewMode,
+                onStartRender = onStartRender,
+                onDismissError = onDismissError,
+                onSaveToGallery = onSaveToGallery,
+                onShareClip = { clip ->
+                    MediaExportHelper.shareClip(context, File(clip.filePath), shareTitle)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioZeroStateHero(
+    isLoadingVideo: Boolean,
+    isGeneratingSample: Boolean,
+    recentClips: List<SlowMoClipEntity>,
+    onPickVideoClick: () -> Unit,
+    onTrySampleClick: () -> Unit,
+    onOpenGalleryTab: () -> Unit,
+    onSelectRecentClip: (SlowMoClipEntity) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 640.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        // Editorial Strawberry-Milk Hero Card
+        Card(
+            shape = RoundedCornerShape(30.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(215.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_purrmo_hero_cat),
+                        contentDescription = stringResource(R.string.cd_hero_illustration),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Soft bottom fade into card surface
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.65f to Color.Transparent,
+                                    1.0f to MaterialTheme.colorScheme.surfaceContainerLow,
+                                ),
+                            ),
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.hero_badge_engine),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 18.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.hero_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.hero_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Button(
+                        onClick = onPickVideoClick,
+                        enabled = !isLoadingVideo && !isGeneratingSample,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(vertical = 15.dp, horizontal = 22.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("pick_video_button"),
+                    ) {
+                        if (isLoadingVideo) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.action_pick_video),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FilledTonalButton(
+                        onClick = onTrySampleClick,
+                        enabled = !isLoadingVideo && !isGeneratingSample,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("try_sample_clip_button"),
+                    ) {
+                        if (isGeneratingSample) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.sample_generating),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Pets,
+                                contentDescription = null,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.action_try_sample),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Studio Tech Highlights Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TechFeaturePillCard(
+                icon = Icons.Rounded.SlowMotionVideo,
+                title = "Up to 8× Slower",
+                subtitle = "7 GPU-warped frames per beat",
+                modifier = Modifier.weight(1f),
+            )
+            TechFeaturePillCard(
+                icon = Icons.Rounded.Tune,
+                title = "Optical Flow",
+                subtitle = "Bidirectional RG32F shader",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Recent PurrMos preview rail
+        if (recentClips.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.hero_recent_header),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    TextButton(
+                        onClick = onOpenGalleryTab,
+                        modifier = Modifier.testTag("hero_view_all_clips_button"),
+                    ) {
+                        Text(text = stringResource(R.string.hero_view_all))
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(recentClips.take(6), key = { it.id }) { clip ->
+                        RecentClipCard(
+                            clip = clip,
+                            onClick = { onSelectRecentClip(clip) },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun TechFeaturePillCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentClipCard(
+    clip: SlowMoClipEntity,
+    onClick: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .width(142.dp)
+            .clickable(onClick = onClick)
+            .testTag("recent_clip_card_${clip.id}"),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(98.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                if (clip.thumbnailPath.isNotBlank()) {
+                    AsyncImage(
+                        model = File(clip.thumbnailPath),
+                        contentDescription = clip.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MovieCreation,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(32.dp),
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                ) {
+                    Text(
+                        text = SpeedPreset.fromFactor(clip.speedFactor).label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = clip.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatDurationMs(clip.outputDurationMs),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioEditorContent(
+    uiState: StudioUiState,
+    onChangeVideo: () -> Unit,
+    onBackToHome: () -> Unit,
+    onUpdateTrim: (Long, Long) -> Unit,
+    onSelectSpeed: (SpeedPreset) -> Unit,
+    onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSetMuteAudio: (Boolean) -> Unit,
+    onSetPreviewMode: (PreviewMode) -> Unit,
+    onStartRender: () -> Unit,
+    onDismissError: () -> Unit,
+    onSaveToGallery: (SlowMoClipEntity) -> Unit,
+    onShareClip: (SlowMoClipEntity) -> Unit,
+) {
+    val video = uiState.sourceVideo ?: return
+    val completedClip = (uiState.renderState as? RenderState.Completed)?.clip
+    val isShowingPurrMo = completedClip != null && uiState.previewMode == PreviewMode.PURRMO
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 660.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Editor Header Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                IconButton(
+                    onClick = onBackToHome,
+                    modifier = Modifier.testTag("editor_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_close),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = video.displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${video.displayWidth}×${video.displayHeight} · ${video.fps} fps",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onChangeVideo,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("change_video_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.action_change_video),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+
+        // Before / After Comparison Switcher (appears smoothly after rendering)
+        AnimatedVisibility(
+            visible = completedClip != null,
+            enter = fadeIn() + expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("before_after_toggle"),
+            ) {
+                SegmentedButton(
+                    selected = uiState.previewMode == PreviewMode.ORIGINAL,
+                    onClick = { onSetPreviewMode(PreviewMode.ORIGINAL) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    modifier = Modifier.testTag("preview_original_tab"),
+                ) {
+                    Text(stringResource(R.string.preview_tab_original))
+                }
+                SegmentedButton(
+                    selected = uiState.previewMode == PreviewMode.PURRMO,
+                    onClick = { onSetPreviewMode(PreviewMode.PURRMO) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    modifier = Modifier.testTag("preview_purrmo_tab"),
+                ) {
+                    Text(stringResource(R.string.preview_tab_purrmo))
+                }
+            }
+        }
+
+        // Real Media3 Video Stage
+        if (isShowingPurrMo && completedClip != null) {
+            VideoPlayerStage(
+                videoUri = Uri.fromFile(File(completedClip.filePath)),
+                badgeLabel = "PurrMo ${SpeedPreset.fromFactor(completedClip.speedFactor).label} · GLES 3.0",
+                resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
+                playbackSpeed = 1.0f,
+                muteAudio = false,
+            )
+        } else {
+            VideoPlayerStage(
+                videoUri = video.uri,
+                badgeLabel = "Preview ${uiState.speedPreset.label}",
+                resolutionLabel = "${video.displayWidth}×${video.displayHeight} · ${video.fps}fps",
+                trimStartMs = uiState.trimStartMs,
+                trimEndMs = uiState.trimEndMs,
+                playbackSpeed = uiState.speedPreset.factor,
+                muteAudio = uiState.muteAudio,
+            )
+        }
+
+        // Celebratory Result Action Card after rendering completes
+        AnimatedVisibility(
+            visible = completedClip != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            if (completedClip != null) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("render_result_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.result_ready_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Text(
+                            text = "${formatDurationMs(completedClip.originalDurationMs)} → ${formatDurationMs(completedClip.outputDurationMs)} · Saved in My Clips",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = { onSaveToGallery(completedClip) },
+                                enabled = !completedClip.savedToGallery,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("result_save_gallery_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (completedClip.savedToGallery) {
+                                        Icons.Rounded.CheckCircle
+                                    } else {
+                                        Icons.Rounded.SaveAlt
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (completedClip.savedToGallery) {
+                                            R.string.action_saved_gallery
+                                        } else {
+                                            R.string.action_save_gallery
+                                        },
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onShareClip(completedClip) },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("result_share_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_share_clip))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Error Banner (if rendering failed)
+        if (uiState.renderState is RenderState.Error) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = uiState.renderState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismissError) {
+                        Text(stringResource(R.string.action_close))
+                    }
+                }
+            }
+        }
+
+        // Full Studio Control Deck Card
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                // 1. Visual Trim Timeline
+                TrimFilmstripBar(
+                    thumbnails = video.filmstripThumbnails,
+                    totalDurationMs = video.durationMs,
+                    trimStartMs = uiState.trimStartMs,
+                    trimEndMs = uiState.trimEndMs,
+                    projectedOutputDurationMs = uiState.projectedOutputDurationMs,
+                    onTrimChanged = onUpdateTrim,
+                )
+
+                // 2. Slow-Motion Speed Presets
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_speed_preset),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SpeedPreset.entries.forEach { preset ->
+                            val selected = uiState.speedPreset == preset
+                            Surface(
+                                onClick = { onSelectSpeed(preset) },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 0.dp else 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("speed_preset_${preset.name.lowercase()}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "+${preset.intermediateFrames} GPU",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Optical-Flow Smoothness Preset
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_smoothness_quality),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SmoothnessPreset.entries.forEach { preset ->
+                            val selected = uiState.smoothnessPreset == preset
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectSmoothness(preset) },
+                                label = {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("smoothness_${preset.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+
+                // 4. Soundtrack Toggle
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_audio_track),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilterChip(
+                            selected = uiState.muteAudio,
+                            onClick = { onSetMuteAudio(true) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            label = { Text(stringResource(R.string.audio_mute_label)) },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("audio_mute_chip"),
+                        )
+                        FilterChip(
+                            selected = !uiState.muteAudio && video.hasAudio,
+                            enabled = video.hasAudio,
+                            onClick = { onSetMuteAudio(false) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (video.hasAudio) {
+                                        stringResource(R.string.audio_slowmo_label)
+                                    } else {
+                                        "No Audio"
+                                    },
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("audio_keep_chip"),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Primary Create PurrMo Action Button
+        Button(
+            onClick = onStartRender,
+            shape = RoundedCornerShape(50),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .testTag("create_purrmo_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}

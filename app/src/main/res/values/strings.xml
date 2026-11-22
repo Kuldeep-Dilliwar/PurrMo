@@ -1,0 +1,78 @@
+<resources>
+    <string name="app_name">PurrMo</string>
+    <string name="tagline_studio">Silky Optical-Flow Slow Motion</string>
+
+    <!-- Navigation -->
+    <string name="nav_studio">Studio</string>
+    <string name="nav_my_clips">My Clips</string>
+    <string name="cd_toggle_theme">Toggle dark berry theme</string>
+
+    <!-- Hero / Picker -->
+    <string name="hero_badge_engine">GLES 3.0 Optical Flow</string>
+    <string name="hero_title">Make Every Moment Purr in Slow Motion</string>
+    <string name="hero_subtitle">Bidirectional GPU pixel warping synthesizes dreamy intermediate frames between every beat.</string>
+    <string name="action_pick_video">Pick a Video</string>
+    <string name="action_try_sample">Try Sample Cat Clip</string>
+    <string name="sample_generating">Brewing sample cat clip…</string>
+    <string name="hero_recent_header">Recent PurrMos</string>
+    <string name="hero_view_all">View All</string>
+
+    <!-- Editor Stage & Controls -->
+    <string name="action_change_video">Change</string>
+    <string name="preview_tab_original">Original</string>
+    <string name="preview_tab_purrmo">PurrMo Result</string>
+    <string name="label_trim_range">Trim Highlight</string>
+    <string name="label_speed_preset">Slow-Mo Speed</string>
+    <string name="label_smoothness_quality">Optical-Flow Smoothness</string>
+    <string name="label_audio_track">Soundtrack</string>
+    <string name="audio_mute_label">Mute (Dreamy)</string>
+    <string name="audio_slowmo_label">Slow-Mo Audio</string>
+    <string name="speed_half_desc">2× slower · 1 GPU frame</string>
+    <string name="speed_quarter_desc">4× slower · 3 GPU frames</string>
+    <string name="speed_eighth_desc">8× slower · 7 GPU frames</string>
+    <string name="quality_fast">Fast</string>
+    <string name="quality_balanced">Balanced</string>
+    <string name="quality_silky">Silky</string>
+    <string name="action_create_purrmo">Create PurrMo</string>
+    <string name="action_new_edit">Edit Another</string>
+    <string name="cd_play_pause">Play or pause video preview</string>
+    <string name="cd_hero_illustration">Kitten leaping gracefully in slow motion</string>
+    <string name="cd_rendering_illustration">Sleepy kitten stretching during slow-motion rendering</string>
+    <string name="cd_empty_gallery_illustration">Kitten peeking out of a pink film clapperboard box</string>
+
+    <!-- Rendering Sheet -->
+    <string name="render_title">Weaving Silky Frames…</string>
+    <string name="render_subtitle">Computing dense optical flow &amp; GLES 3.0 bidirectional warp</string>
+    <string name="action_cancel_render">Cancel Render</string>
+    <string name="status_render_cancelled">Render cancelled gently.</string>
+
+    <!-- Export & Share -->
+    <string name="result_ready_title">Purr-fect Slow Motion Ready!</string>
+    <string name="action_save_gallery">Save to Gallery</string>
+    <string name="action_saved_gallery">Saved in Gallery</string>
+    <string name="action_share_clip">Share</string>
+    <string name="toast_saved_gallery">Saved to Movies/PurrMo in your Gallery!</string>
+    <string name="toast_save_failed">Could not save to Android Gallery.</string>
+    <string name="share_chooser_title">Share your PurrMo clip</string>
+
+    <!-- My Clips Gallery -->
+    <string name="gallery_title">My PurrMo Clips</string>
+    <string name="gallery_empty_title">No PurrMos Yet</string>
+    <string name="gallery_empty_subtitle">Pick a video or try our sample cat clip in the Studio to create your first silky slow-motion masterpiece.</string>
+    <string name="action_go_to_studio">Open Studio</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_close">Close</string>
+    <string name="dialog_rename_title">Rename PurrMo Clip</string>
+    <string name="dialog_rename_hint">Clip title</string>
+    <string name="dialog_confirm">Save</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="dialog_delete_title">Delete Clip?</string>
+    <string name="dialog_delete_body">This removes the rendered clip from PurrMo on this device. Copies already saved to your system Gallery stay safe.</string>
+    <string name="toast_clip_deleted">Clip deleted.</string>
+    <string name="toast_clip_renamed">Clip renamed.</string>
+
+    <!-- Errors -->
+    <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>
+    <string name="error_render_generic">Rendering hit a snag. Try a shorter trim range or Fast smoothness.</string>
+</resources>
