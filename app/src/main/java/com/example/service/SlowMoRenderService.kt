@@ -46,10 +46,14 @@ data class RenderJobRequest(
 
 /**
  * Process-scoped state bridge between [SlowMoRenderService] and Compose ViewModels so progress,
- * completion, and cancellation stay perfectly synchronized even if the app goes to background or
- * the screen turns off during rendering.
+ * completion, and cancellation stay synchronized across backgrounding and screen-off states.
+ *
+ * Includes a resilient in-process fallback with WakeLock if a strict OEM ROM blocks starting a
+ * foreground service, ensuring tapping "Create PurrMo" never crashes.
  */
 object RenderServiceController {
+    private const val TAG = "RenderServiceController"
+
     private val _renderState = MutableStateFlow<RenderState>(RenderState.Idle)
     val renderState: StateFlow<RenderState> = _renderState.asStateFlow()
 
@@ -57,10 +61,16 @@ object RenderServiceController {
     internal var pendingRequest: RenderJobRequest? = null
 
     internal val cancelFlag = AtomicBoolean(false)
+    internal val isServiceActive = AtomicBoolean(false)
+
+    private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var fallbackJob: Job? = null
 
     fun startRender(context: Context, request: RenderJobRequest) {
+        val appContext = context.applicationContext
         pendingRequest = request
         cancelFlag.set(false)
+        fallbackJob?.cancel()
         _renderState.value = RenderState.Rendering(
             RenderProgress(
                 fraction = 0.01f,
@@ -70,18 +80,120 @@ object RenderServiceController {
                 stageLabel = "Warming up background GLES 3.0 studio…",
             ),
         )
-        val intent = Intent(context, SlowMoRenderService::class.java).apply {
+
+        val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
             action = SlowMoRenderService.ACTION_START_RENDER
         }
-        ContextCompat.startForegroundService(context, intent)
+
+        val startedForeground = runCatching {
+            ContextCompat.startForegroundService(appContext, intent)
+            true
+        }.getOrElse { err ->
+            Log.w(TAG, "Foreground service start blocked (${err.javaClass.simpleName}); falling back to in-process worker.", err)
+            false
+        }
+
+        if (!startedForeground) {
+            runInProcessFallback(appContext, request)
+        }
+    }
+
+    internal fun runInProcessFallback(appContext: Context, request: RenderJobRequest) {
+        fallbackJob?.cancel()
+        fallbackJob = fallbackScope.launch {
+            val wakeLock = acquireSafeWakeLock(appContext)
+            try {
+                executeRenderPipeline(
+                    appContext = appContext,
+                    request = request,
+                    onNotificationUpdate = null,
+                )
+            } finally {
+                releaseSafeWakeLock(wakeLock)
+                pendingRequest = null
+            }
+        }
+    }
+
+    internal suspend fun executeRenderPipeline(
+        appContext: Context,
+        request: RenderJobRequest,
+        onNotificationUpdate: ((RenderProgress) -> Unit)?,
+    ) {
+        val timestamp = System.currentTimeMillis()
+        val clipsDir = MediaExportHelper.getClipsDirectory(appContext)
+        val outVideo = File(clipsDir, "purrmo_$timestamp.mp4")
+        val outThumb = File(clipsDir, "purrmo_${timestamp}_thumb.jpg")
+        var lastNotifTimeMs = 0L
+
+        try {
+            val result = SlowMoVideoProcessor.processVideo(
+                context = appContext,
+                inputUri = request.inputUri,
+                outputFile = outVideo,
+                thumbnailFile = outThumb,
+                trimStartMs = request.trimStartMs,
+                trimEndMs = request.trimEndMs,
+                speedPreset = request.speedPreset,
+                smoothnessPreset = request.smoothnessPreset,
+                muteAudio = request.muteAudio,
+                isCancelled = cancelFlag,
+                onProgress = { progress ->
+                    updateState(RenderState.Rendering(progress))
+                    if (onNotificationUpdate != null) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastNotifTimeMs >= 450L || progress.fraction >= 0.99f) {
+                            lastNotifTimeMs = now
+                            onNotificationUpdate(progress)
+                        }
+                    }
+                },
+            )
+
+            val clipTitle = "${request.displayName} (${request.speedPreset.label})"
+            val entity = SlowMoClipEntity(
+                title = clipTitle,
+                filePath = result.outputFilePath,
+                thumbnailPath = result.thumbnailPath,
+                speedFactor = request.speedPreset.factor,
+                qualityPreset = request.smoothnessPreset.displayName,
+                originalDurationMs = result.originalTrimDurationMs,
+                outputDurationMs = result.outputDurationMs,
+                width = result.outputWidth,
+                height = result.outputHeight,
+                fps = result.fps,
+                savedToGallery = false,
+            )
+
+            val repository = ClipRepository(PurrMoDatabase.getInstance(appContext).slowMoClipDao())
+            val insertedId = repository.insertClip(entity)
+            val savedEntity = entity.copy(id = insertedId)
+
+            updateState(RenderState.Completed(savedEntity))
+            PurrMoNotifications.postCompletionNotification(appContext, savedEntity)
+        } catch (_: RenderCancelledException) {
+            updateState(RenderState.Idle)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Slow-mo render failed", t)
+            val msg = t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness."
+            updateState(RenderState.Error(msg))
+            PurrMoNotifications.postErrorNotification(appContext, msg)
+        }
     }
 
     fun requestCancel(context: Context) {
         cancelFlag.set(true)
-        val intent = Intent(context, SlowMoRenderService::class.java).apply {
-            action = SlowMoRenderService.ACTION_CANCEL_RENDER
+        fallbackJob?.cancel()
+        fallbackJob = null
+        if (isServiceActive.get()) {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
+                action = SlowMoRenderService.ACTION_CANCEL_RENDER
+            }
+            runCatching { appContext.startService(intent) }
+        } else {
+            _renderState.value = RenderState.Idle
         }
-        runCatching { context.startService(intent) }
     }
 
     fun updateState(state: RenderState) {
@@ -91,6 +203,23 @@ object RenderServiceController {
     fun resetIfNotRendering() {
         if (_renderState.value !is RenderState.Rendering) {
             _renderState.value = RenderState.Idle
+        }
+    }
+
+    internal fun acquireSafeWakeLock(context: Context): PowerManager.WakeLock? = runCatching {
+        val powerManager = context.getSystemService(PowerManager::class.java) ?: return null
+        powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "PurrMo:SlowMoRenderWakeLock",
+        ).apply {
+            setReferenceCounted(false)
+            acquire(15L * 60L * 1000L)
+        }
+    }.getOrNull()
+
+    internal fun releaseSafeWakeLock(lock: PowerManager.WakeLock?) {
+        if (lock != null && lock.isHeld) {
+            runCatching { lock.release() }
         }
     }
 }
@@ -120,34 +249,55 @@ class SlowMoRenderService : Service() {
 
             ACTION_START_RENDER -> {
                 val request = RenderServiceController.pendingRequest
+                // Always satisfy Android's startForegroundService() contract immediately first
+                val initialProgress = RenderProgress(
+                    fraction = 0.01f,
+                    currentSourceFrame = 0,
+                    estimatedSourceFrames = 1,
+                    generatedOutputFrames = 0,
+                    stageLabel = "Warming up background GLES 3.0 studio…",
+                )
+                val promoted = startForegroundSafely(
+                    clipTitle = request?.displayName ?: "PurrMo Clip",
+                    progress = initialProgress,
+                )
+
                 if (request == null) {
                     finishServiceCleanly()
                     return START_NOT_STICKY
                 }
-                startForegroundWithProgress(
-                    clipTitle = request.displayName,
-                    progress = RenderProgress(
-                        fraction = 0.01f,
-                        currentSourceFrame = 0,
-                        estimatedSourceFrames = 1,
-                        generatedOutputFrames = 0,
-                        stageLabel = "Warming up background GLES 3.0 studio…",
-                    ),
-                )
+
+                if (!promoted) {
+                    // If FGS promotion was blocked by OEM, run in-process fallback cleanly
+                    RenderServiceController.runInProcessFallback(applicationContext, request)
+                    finishServiceCleanly()
+                    return START_NOT_STICKY
+                }
+
+                RenderServiceController.isServiceActive.set(true)
                 launchRenderJob(request)
                 return START_NOT_STICKY
             }
 
             else -> {
+                startForegroundSafely(
+                    clipTitle = "PurrMo",
+                    progress = RenderProgress(0f, 0, 1, 0, ""),
+                )
                 finishServiceCleanly()
                 return START_NOT_STICKY
             }
         }
     }
 
-    private fun startForegroundWithProgress(clipTitle: String, progress: RenderProgress) {
-        val notification = PurrMoNotifications.buildProgressNotification(this, clipTitle, progress)
-        val serviceType = when {
+    private fun startForegroundSafely(clipTitle: String, progress: RenderProgress): Boolean {
+        val notification = runCatching {
+            PurrMoNotifications.buildProgressNotification(this, clipTitle, progress)
+        }.getOrElse {
+            PurrMoNotifications.buildMinimalSafeProgressNotification(this)
+        }
+
+        val preferredType = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
             }
@@ -156,75 +306,54 @@ class SlowMoRenderService : Service() {
             }
             else -> 0
         }
-        ServiceCompat.startForeground(
-            this,
-            PurrMoNotifications.NOTIFICATION_ID_PROGRESS,
-            notification,
-            serviceType,
-        )
+
+        // Try preferred FGS type, then fall back to dataSync / minimal notification if needed
+        val primaryOk = runCatching {
+            ServiceCompat.startForeground(
+                this,
+                PurrMoNotifications.NOTIFICATION_ID_PROGRESS,
+                notification,
+                preferredType,
+            )
+            true
+        }.getOrDefault(false)
+
+        if (primaryOk) return true
+
+        val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        val minimalNotif = PurrMoNotifications.buildMinimalSafeProgressNotification(this)
+        return runCatching {
+            ServiceCompat.startForeground(
+                this,
+                PurrMoNotifications.NOTIFICATION_ID_PROGRESS,
+                minimalNotif,
+                fallbackType,
+            )
+            true
+        }.getOrElse { err ->
+            Log.e(TAG, "Unable to promote SlowMoRenderService to foreground", err)
+            false
+        }
     }
 
     private fun launchRenderJob(request: RenderJobRequest) {
         activeJob?.cancel()
-        acquireWakeLock()
+        RenderServiceController.releaseSafeWakeLock(wakeLock)
+        wakeLock = RenderServiceController.acquireSafeWakeLock(this)
 
         activeJob = serviceScope.launch {
-            val timestamp = System.currentTimeMillis()
-            val clipsDir = MediaExportHelper.getClipsDirectory(applicationContext)
-            val outVideo = File(clipsDir, "purrmo_$timestamp.mp4")
-            val outThumb = File(clipsDir, "purrmo_${timestamp}_thumb.jpg")
-            var lastNotifTimeMs = 0L
-
             try {
-                val result = SlowMoVideoProcessor.processVideo(
-                    context = applicationContext,
-                    inputUri = request.inputUri,
-                    outputFile = outVideo,
-                    thumbnailFile = outThumb,
-                    trimStartMs = request.trimStartMs,
-                    trimEndMs = request.trimEndMs,
-                    speedPreset = request.speedPreset,
-                    smoothnessPreset = request.smoothnessPreset,
-                    muteAudio = request.muteAudio,
-                    isCancelled = RenderServiceController.cancelFlag,
-                    onProgress = { progress ->
-                        RenderServiceController.updateState(RenderState.Rendering(progress))
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifTimeMs >= 450L || progress.fraction >= 0.99f) {
-                            lastNotifTimeMs = now
-                            updateProgressNotification(request.displayName, progress)
-                        }
+                RenderServiceController.executeRenderPipeline(
+                    appContext = applicationContext,
+                    request = request,
+                    onNotificationUpdate = { progress ->
+                        updateProgressNotification(request.displayName, progress)
                     },
                 )
-
-                val clipTitle = "${request.displayName} (${request.speedPreset.label})"
-                val entity = SlowMoClipEntity(
-                    title = clipTitle,
-                    filePath = result.outputFilePath,
-                    thumbnailPath = result.thumbnailPath,
-                    speedFactor = request.speedPreset.factor,
-                    qualityPreset = request.smoothnessPreset.displayName,
-                    originalDurationMs = result.originalTrimDurationMs,
-                    outputDurationMs = result.outputDurationMs,
-                    width = result.outputWidth,
-                    height = result.outputHeight,
-                    fps = result.fps,
-                    savedToGallery = false,
-                )
-
-                val repository = ClipRepository(PurrMoDatabase.getInstance(applicationContext).slowMoClipDao())
-                val insertedId = repository.insertClip(entity)
-                val savedEntity = entity.copy(id = insertedId)
-
-                RenderServiceController.updateState(RenderState.Completed(savedEntity))
-                PurrMoNotifications.postCompletionNotification(applicationContext, savedEntity)
-            } catch (_: RenderCancelledException) {
-                RenderServiceController.updateState(RenderState.Idle)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Background slow-mo render failed", t)
-                val msg = t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness."
-                RenderServiceController.updateState(RenderState.Error(msg))
-                PurrMoNotifications.postErrorNotification(applicationContext, msg)
             } finally {
                 RenderServiceController.pendingRequest = null
                 finishServiceCleanly()
@@ -234,35 +363,19 @@ class SlowMoRenderService : Service() {
 
     private fun updateProgressNotification(clipTitle: String, progress: RenderProgress) {
         if (!PurrMoNotifications.canPostNotifications(this)) return
-        val notif = PurrMoNotifications.buildProgressNotification(this, clipTitle, progress)
         runCatching {
+            val notif = PurrMoNotifications.buildProgressNotification(this, clipTitle, progress)
             NotificationManagerCompat.from(this).notify(PurrMoNotifications.NOTIFICATION_ID_PROGRESS, notif)
         }
     }
 
-    private fun acquireWakeLock() {
-        releaseWakeLock()
-        val powerManager = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = powerManager.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "PurrMo:SlowMoRenderWakeLock",
-        ).apply {
-            setReferenceCounted(false)
-            // Safety cap of 15 minutes so a wake lock can never leak indefinitely
-            acquire(15L * 60L * 1000L)
-        }
-    }
-
-    private fun releaseWakeLock() {
-        wakeLock?.let { lock ->
-            if (lock.isHeld) runCatching { lock.release() }
-        }
-        wakeLock = null
-    }
-
     private fun finishServiceCleanly() {
-        releaseWakeLock()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        RenderServiceController.isServiceActive.set(false)
+        RenderServiceController.releaseSafeWakeLock(wakeLock)
+        wakeLock = null
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
         stopSelf()
     }
 
@@ -277,9 +390,11 @@ class SlowMoRenderService : Service() {
     }
 
     override fun onDestroy() {
+        RenderServiceController.isServiceActive.set(false)
         RenderServiceController.cancelFlag.set(true)
         activeJob?.cancel()
-        releaseWakeLock()
+        RenderServiceController.releaseSafeWakeLock(wakeLock)
+        wakeLock = null
         serviceScope.cancel()
         super.onDestroy()
     }

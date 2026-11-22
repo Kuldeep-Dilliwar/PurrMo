@@ -125,6 +125,7 @@ class EglWarpingRenderer(
         require(EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) { "Unable to initialize EGL14" }
 
         val attribList = intArrayOf(
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
             EGL14.EGL_RED_SIZE, 8,
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
@@ -139,6 +140,7 @@ class EglWarpingRenderer(
         if (!chosen || numConfigs[0] <= 0 || configs[0] == null) {
             // Fallback without EGL_RECORDABLE_ANDROID if driver is strict
             val fallbackAttribs = intArrayOf(
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
@@ -383,7 +385,8 @@ class EglWarpingRenderer(
                 EGL14.eglDestroyContext(eglDisplay, eglContext)
                 eglContext = EGL14.EGL_NO_CONTEXT
             }
-            EGL14.eglTerminate(eglDisplay)
+            // Do NOT call eglTerminate on EGL_DEFAULT_DISPLAY: Android's HWUI / Compose RenderThread
+            // shares the process-wide default EGL display on many Adreno/Mali real-device drivers.
             eglDisplay = EGL14.EGL_NO_DISPLAY
         }
     }

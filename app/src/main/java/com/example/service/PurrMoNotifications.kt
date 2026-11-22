@@ -21,6 +21,7 @@ import com.example.engine.RenderProgress
 import com.example.engine.SpeedPreset
 import com.example.ui.components.formatDurationMs
 import java.io.File
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 object PurrMoNotifications {
@@ -34,6 +35,8 @@ object PurrMoNotifications {
     const val EXTRA_OPEN_CLIP_ID = "extra_open_clip_id"
 
     private const val BERRY_ROSE_ARGB = 0xFFD84B7E.toInt()
+    private const val MAX_LARGE_ICON_PX = 128
+    private const val MAX_BIG_PICTURE_PX = 512
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -61,6 +64,22 @@ object PurrMoNotifications {
 
         manager.createNotificationChannel(progressChannel)
         manager.createNotificationChannel(completeChannel)
+    }
+
+    /**
+     * Ultra-lightweight zero-bitmap fallback notification guaranteed to stay tiny over Binder IPC.
+     */
+    fun buildMinimalSafeProgressNotification(context: Context): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_cat_notif)
+            .setColor(BERRY_ROSE_ARGB)
+            .setContentTitle(context.getString(R.string.notif_progress_title))
+            .setContentText(context.getString(R.string.render_subtitle))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .build()
     }
 
     fun buildProgressNotification(
@@ -91,12 +110,17 @@ object PurrMoNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val catAvatar = decodeDrawableBitmap(context, R.drawable.img_purrmo_rendering_cat, 192)
+        // Strictly bounded to <= 128x128 RGB_565 (~32 KB) to stay far below Android's 1 MB Binder cap
+        val catAvatar = decodeBoundedResourceBitmap(
+            context = context,
+            resId = R.drawable.img_purrmo_rendering_cat,
+            maxDimPx = MAX_LARGE_ICON_PX,
+        )
         val subLine = "$pct% · ${progress.generatedOutputFrames} smooth frames · Safe to lock screen"
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
-            .setLargeIcon(catAvatar)
+            .apply { if (catAvatar != null) setLargeIcon(catAvatar) }
             .setColor(BERRY_ROSE_ARGB)
             .setContentTitle(context.getString(R.string.notif_progress_title))
             .setContentText("$clipTitle · $pct% woven")
@@ -141,11 +165,15 @@ object PurrMoNotifications {
         val cuteBody = "\"${clip.title}\" is now $durationLabel of silky $speedLabel slow motion! Tap to watch, save & share ✨"
 
         val previewBitmap = loadClipThumbOrFallback(context, clip.thumbnailPath)
-        val catIcon = decodeDrawableBitmap(context, R.drawable.ic_purrmo_logo, 160)
+        val catIcon = decodeBoundedResourceBitmap(
+            context = context,
+            resId = R.drawable.ic_purrmo_logo,
+            maxDimPx = MAX_LARGE_ICON_PX,
+        )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETE_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
-            .setLargeIcon(catIcon ?: previewBitmap)
+            .apply { (catIcon ?: previewBitmap)?.let { setLargeIcon(it) } }
             .setColor(BERRY_ROSE_ARGB)
             .setContentTitle(context.getString(R.string.notif_complete_title))
             .setContentText(cuteBody)
@@ -218,25 +246,69 @@ object PurrMoNotifications {
         if (thumbnailPath.isNotBlank()) {
             val file = File(thumbnailPath)
             if (file.exists()) {
-                runCatching {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 1 }
-                    return BitmapFactory.decodeFile(file.absolutePath, opts)
-                }
+                val decoded = decodeBoundedFileBitmap(file.absolutePath, MAX_BIG_PICTURE_PX)
+                if (decoded != null) return decoded
             }
         }
-        return decodeDrawableBitmap(context, R.drawable.img_purrmo_hero_cat, 512)
+        return decodeBoundedResourceBitmap(context, R.drawable.img_purrmo_hero_cat, MAX_BIG_PICTURE_PX)
     }
 
-    private fun decodeDrawableBitmap(context: Context, resId: Int, maxDim: Int): Bitmap? {
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeResource(context.resources, resId, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeResource(context.resources, resId, opts)
-        }.getOrNull()
+    /**
+     * Decodes a drawable resource with `inScaled = false` so high-DPI real phones (xxhdpi/xxxhdpi)
+     * never upscale a 1024px drawable into a 16 MB bitmap that breaks Android's 1 MB Binder limit.
+     */
+    private fun decodeBoundedResourceBitmap(
+        context: Context,
+        resId: Int,
+        maxDimPx: Int,
+    ): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            inScaled = false
+        }
+        BitmapFactory.decodeResource(context.resources, resId, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val raw = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return null
+        scaleDownIfNeeded(raw, maxDimPx)
+    }.getOrNull()
+
+    private fun decodeBoundedFileBitmap(path: String, maxDimPx: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+        scaleDownIfNeeded(raw, maxDimPx)
+    }.getOrNull()
+
+    private fun computeInSampleSize(width: Int, height: Int, maxDimPx: Int): Int {
+        var sample = 1
+        while (max(width / sample, height / sample) > maxDimPx * 2) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxDimPx: Int): Bitmap {
+        val maxSide = max(bitmap.width, bitmap.height)
+        if (maxSide <= maxDimPx) return bitmap
+        val ratio = maxDimPx.toFloat() / maxSide.toFloat()
+        val dstW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
+        val dstH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(bitmap, dstW, dstH, true)
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
     }
 }

@@ -9,10 +9,11 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
@@ -47,18 +48,24 @@ object SlowMoVideoProcessor {
         muteAudio: Boolean,
         isCancelled: AtomicBoolean,
         onProgress: (RenderProgress) -> Unit,
-    ): RenderResult = withContext(Dispatchers.Default) {
-        val videoTempFile = File(context.cacheDir, "purrmo_vid_${System.currentTimeMillis()}.mp4")
-        val targetFile = if (muteAudio) outputFile else videoTempFile
+    ): RenderResult {
+        val eglExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "PurrMo-EGL-RenderThread").apply { isDaemon = true }
+        }
+        val eglDispatcher = eglExecutor.asCoroutineDispatcher()
+        return try {
+            withContext(eglDispatcher) {
+                val videoTempFile = File(context.cacheDir, "purrmo_vid_${System.currentTimeMillis()}.mp4")
+                val targetFile = if (muteAudio) outputFile else videoTempFile
 
-        var extractor: MediaExtractor? = null
-        var decoder: MediaCodec? = null
-        var encoder: MediaCodec? = null
-        var muxer: MediaMuxer? = null
-        var renderer: EglWarpingRenderer? = null
-        var muxerStarted = false
+                var extractor: MediaExtractor? = null
+                var decoder: MediaCodec? = null
+                var encoder: MediaCodec? = null
+                var muxer: MediaMuxer? = null
+                var renderer: EglWarpingRenderer? = null
+                var muxerStarted = false
 
-        try {
+                try {
             extractor = MediaExtractor().apply { setDataSource(context, inputUri, null) }
             val videoTrackIndex = findTrack(extractor, "video/")
                 ?: throw IllegalStateException("No video track found in selected file.")
@@ -380,19 +387,23 @@ object SlowMoVideoProcessor {
                 outputDurationMs = outputDurationMs,
                 totalOutputFrames = outputFrameCount,
             )
-        } catch (t: Throwable) {
-            runCatching { outputFile.delete() }
-            runCatching { videoTempFile.delete() }
-            throw t
+                } catch (t: Throwable) {
+                    runCatching { outputFile.delete() }
+                    runCatching { videoTempFile.delete() }
+                    throw t
+                } finally {
+                    runCatching { renderer?.release() }
+                    runCatching { encoder?.stop() }
+                    runCatching { encoder?.release() }
+                    runCatching { decoder?.stop() }
+                    runCatching { decoder?.release() }
+                    runCatching { extractor?.release() }
+                    if (muxerStarted) runCatching { muxer?.stop() }
+                    runCatching { muxer?.release() }
+                }
+            }
         } finally {
-            runCatching { renderer?.release() }
-            runCatching { encoder?.stop() }
-            runCatching { encoder?.release() }
-            runCatching { decoder?.stop() }
-            runCatching { decoder?.release() }
-            runCatching { extractor?.release() }
-            if (muxerStarted) runCatching { muxer?.stop() }
-            runCatching { muxer?.release() }
+            runCatching { eglDispatcher.close() }
         }
     }
 

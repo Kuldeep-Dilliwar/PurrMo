@@ -72,6 +72,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,11 +128,22 @@ fun StudioScreen(
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.share_chooser_title)
 
+    var pendingRenderAfterPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingRenderAfterPermission) {
+        if (pendingRenderAfterPermission) {
+            // Brief frame yield so the Activity finishes transitioning back to RESUMED after the
+            // system permission dialog closes before promoting SlowMoRenderService to foreground.
+            kotlinx.coroutines.delay(120L)
+            pendingRenderAfterPermission = false
+            onStartRender()
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = {
-            // Start background foreground service render regardless of notification grant
-            onStartRender()
+            pendingRenderAfterPermission = true
         },
     )
 
