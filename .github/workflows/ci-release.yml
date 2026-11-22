@@ -139,6 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == true)
     permissions:
       contents: write
@@ -155,13 +156,16 @@ jobs:
         run: |
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-          else
+            TITLE="PurrMo ${TAG} — Free Slow-Mo Cat Studio"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="v1.0.0"
+            TITLE="PurrMo ${TAG} — Free Slow-Mo Cat Studio"
+          else
+            TAG="latest"
+            TITLE="PurrMo Latest — Free Slow-Mo Cat Studio"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
           mv dist/PurrMo.apk "dist/PurrMo-${TAG}.apk"
           (cd dist && sha256sum "PurrMo-${TAG}.apk" > SHA256SUMS.txt)
 
@@ -169,9 +173,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "PurrMo ${{ steps.meta.outputs.tag }} — Free Slow-Mo Cat Studio"
+          name: ${{ steps.meta.outputs.title }}
           draft: false
           prerelease: false
+          make_latest: true
           generate_release_notes: true
           body: |
             ### Download PurrMo Free for Android
