@@ -95,16 +95,37 @@ class PurrMoViewModel(
     }
 
     fun loadVideo(uri: Uri) {
+        loadVideoInternal(uri = uri, fromExternalShare = false)
+    }
+
+    fun loadSharedVideo(uri: Uri) {
+        loadVideoInternal(uri = uri, fromExternalShare = true)
+    }
+
+    private fun loadVideoInternal(uri: Uri, fromExternalShare: Boolean) {
         viewModelScope.launch {
+            val isCurrentlyRendering = _uiState.value.renderState is RenderState.Rendering
             RenderServiceController.resetIfNotRendering()
             _uiState.update {
                 it.copy(
                     isLoadingVideo = true,
                     previewMode = PreviewMode.ORIGINAL,
+                    // Keep any active background render tucked neatly in the top banner
+                    // so the user can immediately trim & preview the newly shared video.
+                    isRenderDialogMinimized = if (isCurrentlyRendering) true else it.isRenderDialogMinimized,
                 )
             }
             try {
-                val metadata = MediaExportHelper.inspectVideo(getApplication(), uri)
+                val app = getApplication<Application>()
+                val (stagedUri, resolvedName) = MediaExportHelper.stageExternalVideo(app, uri)
+                val metadata = MediaExportHelper.inspectVideo(app, stagedUri)
+                    .copy(displayName = resolvedName)
+                val stillRendering = _uiState.value.renderState is RenderState.Rendering
+                val greeting = when {
+                    !fromExternalShare -> null
+                    stillRendering -> app.getString(com.example.R.string.share_incoming_while_rendering)
+                    else -> app.getString(com.example.R.string.share_incoming_loaded)
+                }
                 _uiState.update {
                     it.copy(
                         sourceVideo = metadata,
@@ -113,13 +134,20 @@ class PurrMoViewModel(
                         trimEndMs = metadata.durationMs,
                         muteAudio = if (!metadata.hasAudio) true else it.muteAudio,
                         previewMode = PreviewMode.ORIGINAL,
+                        isRenderDialogMinimized = if (stillRendering) true else it.isRenderDialogMinimized,
+                        snackbarMessage = greeting ?: it.snackbarMessage,
                     )
                 }
             } catch (t: Throwable) {
+                val app = getApplication<Application>()
                 _uiState.update {
                     it.copy(
                         isLoadingVideo = false,
-                        snackbarMessage = "Could not open that video (${t.localizedMessage ?: "unsupported format"}).",
+                        snackbarMessage = if (fromExternalShare) {
+                            app.getString(com.example.R.string.share_incoming_invalid)
+                        } else {
+                            "Could not open that video (${t.localizedMessage ?: "unsupported format"})."
+                        },
                     )
                 }
             }

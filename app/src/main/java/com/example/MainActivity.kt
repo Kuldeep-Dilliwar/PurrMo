@@ -72,6 +72,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ClipRepository
 import com.example.data.PurrMoDatabase
+import com.example.engine.IncomingVideoRequest
+import com.example.engine.SharedVideoIntentParser
 import com.example.service.PurrMoNotifications
 import com.example.ui.components.CatEarBrandMark
 import com.example.ui.components.strawberryMilkAtmosphere
@@ -91,12 +93,14 @@ enum class PurrMoDestination {
 class MainActivity : ComponentActivity() {
 
     private val notificationClipIdFlow = MutableStateFlow<Long?>(null)
+    private val incomingSharedVideoFlow = MutableStateFlow<IncomingVideoRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         PurrMoNotifications.ensureChannels(this)
-        handleIncomingIntent(intent)
+        // Only consume a share/view intent on fresh launch so screen rotation doesn't wipe edits
+        handleIncomingIntent(intent, allowSharedVideo = savedInstanceState == null)
 
         val database = PurrMoDatabase.getInstance(applicationContext)
         val repository = ClipRepository(database.slowMoClipDao())
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedClips by viewModel.savedClips.collectAsStateWithLifecycle()
             val notificationClipId by notificationClipIdFlow.collectAsStateWithLifecycle()
+            val incomingSharedVideo by incomingSharedVideoFlow.collectAsStateWithLifecycle()
 
             PurrMoTheme(darkTheme = uiState.darkThemeEnabled) {
                 PurrMoAppShell(
@@ -114,7 +119,9 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     savedClips = savedClips,
                     notificationClipId = notificationClipId,
+                    incomingSharedVideo = incomingSharedVideo,
                     onConsumeNotificationClip = { notificationClipIdFlow.value = null },
+                    onConsumeSharedVideo = { incomingSharedVideoFlow.value = null },
                 )
             }
         }
@@ -123,13 +130,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, allowSharedVideo = true)
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?, allowSharedVideo: Boolean) {
         val clipId = intent?.getLongExtra(PurrMoNotifications.EXTRA_OPEN_CLIP_ID, -1L) ?: -1L
         if (clipId > 0L) {
             notificationClipIdFlow.value = clipId
+        }
+        if (allowSharedVideo) {
+            val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent)
+            if (sharedRequest != null) {
+                incomingSharedVideoFlow.value = sharedRequest
+            }
         }
     }
 }
@@ -141,7 +154,9 @@ private fun PurrMoAppShell(
     uiState: com.example.ui.viewmodel.StudioUiState,
     savedClips: List<com.example.data.SlowMoClipEntity>,
     notificationClipId: Long?,
+    incomingSharedVideo: IncomingVideoRequest?,
     onConsumeNotificationClip: () -> Unit,
+    onConsumeSharedVideo: () -> Unit,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(PurrMoDestination.STUDIO) }
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -152,6 +167,15 @@ private fun PurrMoAppShell(
             pendingDetailClipId = notificationClipId
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeNotificationClip()
+        }
+    }
+
+    LaunchedEffect(incomingSharedVideo?.eventId) {
+        val request = incomingSharedVideo
+        if (request != null) {
+            activeTab = PurrMoDestination.STUDIO
+            viewModel.loadSharedVideo(request.uri)
+            onConsumeSharedVideo()
         }
     }
 

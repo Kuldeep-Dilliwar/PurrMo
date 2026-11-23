@@ -111,6 +111,62 @@ object MediaExportHelper {
         return uri.lastPathSegment?.substringBeforeLast('.')?.ifBlank { "PurrMo Clip" } ?: "PurrMo Clip"
     }
 
+    /**
+     * Stages an external `content://` video URI into PurrMo's private cache directory while preserving
+     * its human-readable display name. External apps (Photos, WhatsApp, Files, etc.) grant only a
+     * temporary Activity-scoped read permission; staging guarantees smooth playback, trimming, and
+     * screen-off foreground-service rendering without SecurityException.
+     */
+    suspend fun stageExternalVideo(context: Context, uri: Uri): Pair<Uri, String> =
+        withContext(Dispatchers.IO) {
+            val originalName = resolveDisplayName(context, uri)
+            if (uri.scheme != "content") {
+                return@withContext uri to originalName
+            }
+
+            val stageDir = File(context.cacheDir, "shared_imports").apply { mkdirs() }
+            val ext = resolveExtension(context, uri)
+            val destFile = File(stageDir, "import_${System.currentTimeMillis()}.$ext")
+
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                } ?: return@withContext uri to originalName
+
+                if (destFile.length() <= 0L) {
+                    runCatching { destFile.delete() }
+                    return@withContext uri to originalName
+                }
+
+                // Prune older staged imports while keeping the latest 3 so any concurrent
+                // background render reading a previous staged clip is never disrupted.
+                stageDir.listFiles()
+                    ?.filter { it.isFile }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(3)
+                    ?.forEach { oldFile -> runCatching { oldFile.delete() } }
+
+                Uri.fromFile(destFile) to originalName
+            } catch (_: Throwable) {
+                runCatching { destFile.delete() }
+                uri to originalName
+            }
+        }
+
+    private fun resolveExtension(context: Context, uri: Uri): String {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()
+        return when {
+            mime == null -> "mp4"
+            mime.contains("webm") -> "webm"
+            mime.contains("3gp") -> "3gp"
+            mime.contains("quicktime") || mime.contains("mov") -> "mov"
+            mime.contains("matroska") || mime.contains("mkv") -> "mkv"
+            else -> "mp4"
+        }
+    }
+
     suspend fun saveThumbnailForVideo(context: Context, videoFile: File, outThumbFile: File): String =
         withContext(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()

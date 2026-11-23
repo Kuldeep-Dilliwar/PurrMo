@@ -631,6 +631,37 @@ private fun StudioEditorContent(
             }
         }
 
+        // Inline loading indicator when replacing a clip via Share / Change Video
+        AnimatedVisibility(
+            visible = uiState.isLoadingVideo,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("studio_importing_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.studio_importing_shared),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
+
         // Before / After Comparison Switcher (appears smoothly after rendering)
         AnimatedVisibility(
             visible = completedClip != null,
@@ -978,8 +1009,10 @@ private fun StudioEditorContent(
         }
 
         // Primary Create PurrMo Action Button
+        val isRenderBusy = uiState.renderState is RenderState.Rendering
         Button(
             onClick = onStartRender,
+            enabled = !isRenderBusy && !uiState.isLoadingVideo,
             shape = RoundedCornerShape(50),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
             modifier = Modifier
@@ -987,14 +1020,25 @@ private fun StudioEditorContent(
                 .height(56.dp)
                 .testTag("create_purrmo_button"),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
+            if (isRenderBusy) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label}",
+                text = if (isRenderBusy) {
+                    stringResource(R.string.action_render_busy)
+                } else {
+                    "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label}"
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
         }
