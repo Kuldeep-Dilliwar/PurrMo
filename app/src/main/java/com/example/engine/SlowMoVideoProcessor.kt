@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -50,7 +51,10 @@ object SlowMoVideoProcessor {
         onProgress: (RenderProgress) -> Unit,
     ): RenderResult {
         val eglExecutor = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "PurrMo-EGL-RenderThread").apply { isDaemon = true }
+            Thread(runnable, "PurrMo-EGL-RenderThread").apply {
+                isDaemon = false
+                priority = Thread.NORM_PRIORITY
+            }
         }
         val eglDispatcher = eglExecutor.asCoroutineDispatcher()
         return try {
@@ -105,11 +109,14 @@ object SlowMoVideoProcessor {
             val numIntermediate = speedPreset.intermediateFrames
             val frameDurationUs = (1_000_000L / fps.toLong()).coerceAtLeast(16_666L)
 
-            // Configure decoder for flexible YUV420 output
+            // Configure decoder for flexible YUV420 output + background transcoding priority
             inFormat.setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { inFormat.setInteger(MediaFormat.KEY_PRIORITY, 1) }
+            }
             decoder = MediaCodec.createDecoderByType(mime).apply {
                 configure(inFormat, null, null, 0)
                 start()
@@ -122,6 +129,9 @@ object SlowMoVideoProcessor {
                 setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    runCatching { setInteger(MediaFormat.KEY_PRIORITY, 1) }
+                }
             }
             encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
                 configure(outFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)

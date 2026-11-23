@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -25,12 +26,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -40,19 +44,26 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.engine.RenderProgress
+import com.example.service.BatteryOptimizationHelper
 import kotlin.math.roundToInt
 
 /**
  * Dreamy strawberry-milk modal overlay shown during optical-flow & GLES 3.0 rendering, featuring
  * a floating sleepy kitten illustration, paw-print progress bar, live frame stats, background
- * minimize option, and safe Cancel.
+ * minimize option, screen-off battery helper, and safe Cancel.
  */
 @Composable
 fun RenderProgressDialog(
     progress: RenderProgress,
+    queuedWaitingCount: Int = 0,
     onMinimize: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val batteryUnrestricted = remember(context) {
+        BatteryOptimizationHelper.isBatteryUnrestricted(context)
+    }
+
     val floatTransition = rememberInfiniteTransition(label = "cat_float")
     val bobOffsetY by floatTransition.animateFloat(
         initialValue = -5f,
@@ -88,12 +99,12 @@ fun RenderProgressDialog(
                     contentDescription = stringResource(R.string.cd_rendering_illustration),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(144.dp)
+                        .size(136.dp)
                         .offset(y = bobOffsetY.dp)
                         .clip(RoundedCornerShape(28.dp)),
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = stringResource(R.string.render_title),
@@ -111,20 +122,21 @@ fun RenderProgressDialog(
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 PawProgressMeter(progress = progress.fraction)
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 val pct = (progress.fraction * 100f).roundToInt().coerceIn(0, 100)
+                val queueSuffix = if (queuedWaitingCount > 0) " · +$queuedWaitingCount queued" else ""
                 Text(
-                    text = "$pct% · ${progress.generatedOutputFrames} smooth frames woven",
+                    text = "$pct% · ${progress.generatedOutputFrames} smooth frames$queueSuffix",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Reassuring background / screen-off notice pill
                 Surface(
@@ -132,26 +144,45 @@ fun RenderProgressDialog(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.render_background_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.render_background_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        if (!batteryUnrestricted) {
+                            TextButton(
+                                onClick = { BatteryOptimizationHelper.openBatterySettings(context) },
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BatteryChargingFull,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.battery_boost_action),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 FilledTonalButton(
                     onClick = onMinimize,

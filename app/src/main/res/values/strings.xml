@@ -81,9 +81,35 @@
     <string name="toast_clip_deleted">Clip deleted.</string>
     <string name="toast_clip_renamed">Clip renamed.</string>
 
+    <!-- Render Queue & Screen-Off Boost -->
+    <string name="action_add_to_queue">Add to Queue</string>
+    <string name="queue_sheet_title">PurrMo Render Queue</string>
+    <string name="queue_now_weaving">Now Weaving</string>
+    <string name="queue_up_next">Up Next (Priority Order)</string>
+    <string name="queue_just_finished">Just Finished</string>
+    <string name="queue_empty_next">No other videos waiting — pick or share more clips anytime!</string>
+    <string name="queue_cancel_current">Cancel Current</string>
+    <string name="queue_cancel_all">Cancel All</string>
+    <string name="queue_tap_to_manage">Manage Queue</string>
+    <string name="queue_added_snackbar">Added to PurrMo Queue (#%1$d) — we\'ll meow as each clip finishes!</string>
+    <string name="queue_removed_snackbar">Removed from queue.</string>
+    <string name="queue_all_cancelled_snackbar">Render queue cleared gently.</string>
+    <string name="cd_queue_move_up">Move higher in queue</string>
+    <string name="cd_queue_move_down">Move lower in queue</string>
+    <string name="cd_queue_bump_next">Prioritize next</string>
+    <string name="cd_queue_remove">Remove from queue</string>
+    <string name="notif_batch_complete_title">Purr-fect batch! All %1$d PurrMos are ready! 🎀✨</string>
+    <string name="battery_boost_title">Keep rendering when screen turns off</string>
+    <string name="battery_boost_desc">Some phones pause apps when locked. Open App Info → Battery → Unrestricted so your queue finishes smoothly.</string>
+    <string name="battery_boost_action">Battery Settings</string>
+    <string name="trim_reset_full">Full Clip</string>
+    <string name="trim_drag_hint">Drag pink handles to trim</string>
+    <string name="cd_trim_start_handle">Trim start handle</string>
+    <string name="cd_trim_end_handle">Trim end handle</string>
+
     <!-- Incoming Share & Open With -->
     <string name="share_incoming_loaded">Meow! Shared video loaded in Studio — ready to purr-fect!</string>
-    <string name="share_incoming_while_rendering">Loaded in Studio while your current PurrMo finishes in the background!</string>
+    <string name="share_incoming_while_rendering">Loaded in Studio — trim &amp; tap Add to Queue while your current PurrMo finishes!</string>
     <string name="share_incoming_invalid">Could not open that shared video. Try sharing an MP4 or MOV clip.</string>
     <string name="studio_importing_shared">Importing video into Studio…</string>
     <string name="action_render_busy">Waiting for current PurrMo to finish…</string>

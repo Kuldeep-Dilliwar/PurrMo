@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -75,7 +76,9 @@ import com.example.data.PurrMoDatabase
 import com.example.engine.IncomingVideoRequest
 import com.example.engine.SharedVideoIntentParser
 import com.example.service.PurrMoNotifications
+import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.CatEarBrandMark
+import com.example.ui.components.RenderQueueSheet
 import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.StudioScreen
@@ -93,6 +96,8 @@ enum class PurrMoDestination {
 class MainActivity : ComponentActivity() {
 
     private val notificationClipIdFlow = MutableStateFlow<Long?>(null)
+    private val openMyClipsFlow = MutableStateFlow(false)
+    private val openQueueSheetFlow = MutableStateFlow(false)
     private val incomingSharedVideoFlow = MutableStateFlow<IncomingVideoRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,7 +115,10 @@ class MainActivity : ComponentActivity() {
             val viewModel: PurrMoViewModel = viewModel(factory = viewModelFactory)
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedClips by viewModel.savedClips.collectAsStateWithLifecycle()
+            val queueSnapshot by viewModel.queueSnapshot.collectAsStateWithLifecycle()
             val notificationClipId by notificationClipIdFlow.collectAsStateWithLifecycle()
+            val openMyClips by openMyClipsFlow.collectAsStateWithLifecycle()
+            val openQueueSheet by openQueueSheetFlow.collectAsStateWithLifecycle()
             val incomingSharedVideo by incomingSharedVideoFlow.collectAsStateWithLifecycle()
 
             PurrMoTheme(darkTheme = uiState.darkThemeEnabled) {
@@ -118,9 +126,14 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     uiState = uiState,
                     savedClips = savedClips,
+                    queueSnapshot = queueSnapshot,
                     notificationClipId = notificationClipId,
+                    openMyClipsRequested = openMyClips,
+                    openQueueSheetRequested = openQueueSheet,
                     incomingSharedVideo = incomingSharedVideo,
                     onConsumeNotificationClip = { notificationClipIdFlow.value = null },
+                    onConsumeOpenMyClips = { openMyClipsFlow.value = false },
+                    onConsumeOpenQueueSheet = { openQueueSheetFlow.value = false },
                     onConsumeSharedVideo = { incomingSharedVideoFlow.value = null },
                 )
             }
@@ -138,6 +151,12 @@ class MainActivity : ComponentActivity() {
         if (clipId > 0L) {
             notificationClipIdFlow.value = clipId
         }
+        if (intent?.getBooleanExtra(PurrMoNotifications.EXTRA_OPEN_MY_CLIPS, false) == true) {
+            openMyClipsFlow.value = true
+        }
+        if (intent?.getBooleanExtra(PurrMoNotifications.EXTRA_OPEN_QUEUE_SHEET, false) == true) {
+            openQueueSheetFlow.value = true
+        }
         if (allowSharedVideo) {
             val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent)
             if (sharedRequest != null) {
@@ -153,13 +172,19 @@ private fun PurrMoAppShell(
     viewModel: PurrMoViewModel,
     uiState: com.example.ui.viewmodel.StudioUiState,
     savedClips: List<com.example.data.SlowMoClipEntity>,
+    queueSnapshot: RenderQueueSnapshot,
     notificationClipId: Long?,
+    openMyClipsRequested: Boolean,
+    openQueueSheetRequested: Boolean,
     incomingSharedVideo: IncomingVideoRequest?,
     onConsumeNotificationClip: () -> Unit,
+    onConsumeOpenMyClips: () -> Unit,
+    onConsumeOpenQueueSheet: () -> Unit,
     onConsumeSharedVideo: () -> Unit,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(PurrMoDestination.STUDIO) }
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(notificationClipId) {
@@ -167,6 +192,21 @@ private fun PurrMoAppShell(
             pendingDetailClipId = notificationClipId
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeNotificationClip()
+        }
+    }
+
+    LaunchedEffect(openMyClipsRequested) {
+        if (openMyClipsRequested) {
+            activeTab = PurrMoDestination.MY_CLIPS
+            onConsumeOpenMyClips()
+        }
+    }
+
+    LaunchedEffect(openQueueSheetRequested) {
+        if (openQueueSheetRequested) {
+            viewModel.minimizeRenderDialog()
+            showQueueSheet = true
+            onConsumeOpenQueueSheet()
         }
     }
 
@@ -353,64 +393,89 @@ private fun PurrMoAppShell(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    // Compact live background render banner when modal is minimized
-                    val activeRender = uiState.renderState as? RenderState.Rendering
+                    // Compact live Queue banner at top — tap anytime to open the Priority Queue Sheet
+                    val activeJob = queueSnapshot.activeJob
+                    val activeProgress = queueSnapshot.activeProgress
+                        ?: (uiState.renderState as? RenderState.Rendering)?.progress
+                    val showTopQueueBanner = (activeJob != null || queueSnapshot.pendingCount > 0) &&
+                        (uiState.isRenderDialogMinimized || activeTab != PurrMoDestination.STUDIO)
+
                     AnimatedVisibility(
-                        visible = activeRender != null && uiState.isRenderDialogMinimized,
+                        visible = showTopQueueBanner,
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically(),
                     ) {
-                        if (activeRender != null) {
-                            val pct = (activeRender.progress.fraction * 100f).roundToInt().coerceIn(0, 100)
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp)
-                                    .clickable {
-                                        activeTab = PurrMoDestination.STUDIO
-                                        viewModel.expandRenderDialog()
-                                    }
-                                    .testTag("background_render_banner"),
+                        val pct = ((activeProgress?.fraction ?: 0.01f) * 100f).roundToInt().coerceIn(0, 100)
+                        val batchLabel = if (queueSnapshot.batchTotalCount > 1) {
+                            "${queueSnapshot.currentBatchIndex}/${queueSnapshot.batchTotalCount}"
+                        } else {
+                            "$pct%"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 6.dp)
+                                .clickable { showQueueSheet = true }
+                                .testTag("background_render_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.weight(1f),
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Pets,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "Weaving in background · $pct%",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Pets,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "Tap to view",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            text = if (activeJob != null) {
+                                                "${activeJob.displayName} · $pct%"
+                                            } else {
+                                                "Weaving queue · $pct%"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { activeRender.progress.fraction.coerceIn(0f, 1f) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(50)),
-                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    ) {
+                                        Text(
+                                            text = if (queueSnapshot.pendingCount > 0) {
+                                                "$batchLabel · +${queueSnapshot.pendingCount} queued"
+                                            } else {
+                                                stringResource(R.string.queue_tap_to_manage)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
+                                LinearProgressIndicator(
+                                    progress = { (activeProgress?.fraction ?: 0.02f).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(50)),
+                                )
                             }
                         }
                     }
@@ -420,6 +485,7 @@ private fun PurrMoAppShell(
                             PurrMoDestination.STUDIO -> StudioScreen(
                                 uiState = uiState,
                                 recentClips = savedClips,
+                                queuedWaitingCount = queueSnapshot.pendingCount,
                                 onPickVideo = viewModel::loadVideo,
                                 onTrySampleClip = viewModel::loadSampleCatClip,
                                 onUpdateTrim = viewModel::updateTrimRange,
@@ -453,6 +519,26 @@ private fun PurrMoAppShell(
                     }
                 }
             }
+        }
+
+        if (showQueueSheet) {
+            RenderQueueSheet(
+                snapshot = queueSnapshot,
+                onDismiss = { showQueueSheet = false },
+                onMoveUp = viewModel::moveQueuedJobUp,
+                onMoveDown = viewModel::moveQueuedJobDown,
+                onBumpToNext = viewModel::moveQueuedJobToNext,
+                onRemoveQueued = viewModel::removeQueuedJob,
+                onCancelCurrent = viewModel::cancelRender,
+                onCancelAll = {
+                    viewModel.cancelAllRenders()
+                    showQueueSheet = false
+                },
+                onOpenCompletedClip = { clip ->
+                    pendingDetailClipId = clip.id
+                    activeTab = PurrMoDestination.MY_CLIPS
+                },
+            )
         }
     }
 }

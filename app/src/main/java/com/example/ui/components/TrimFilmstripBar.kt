@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,28 +15,48 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
- * Interactive visual trim timeline displaying decoded filmstrip thumbnails with shaded out-of-range
- * wings, a plush blush-pink Material 3 RangeSlider, and live original -> slow-mo duration readouts.
+ * Scroll-safe interactive filmstrip trimmer.
+ *
+ * Unlike Material 3's `RangeSlider` (which intercepts taps anywhere on the track and snaps handles
+ * unexpectedly while scrolling a parent `verticalScroll`), this trimmer scopes horizontal-only
+ * drag gestures strictly to the left ("In") and right ("Out") blush-pink handles. Vertical swipes
+ * anywhere on the bar pass straight through to the parent scroll container without moving handles.
  */
 @Composable
 fun TrimFilmstripBar(
@@ -46,10 +68,20 @@ fun TrimFilmstripBar(
     onTrimChanged: (Long, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val safeTotal = totalDurationMs.coerceAtLeast(500L).toFloat()
-    val startFrac = (trimStartMs.toFloat() / safeTotal).coerceIn(0f, 1f)
-    val endFrac = (trimEndMs.toFloat() / safeTotal).coerceIn(startFrac, 1f)
+    val safeTotalMs = totalDurationMs.coerceAtLeast(500L)
+    val minSpanMs = 500L.coerceAtMost(safeTotalMs)
+    val startFrac = (trimStartMs.toFloat() / safeTotalMs.toFloat()).coerceIn(0f, 1f)
+    val endFrac = (trimEndMs.toFloat() / safeTotalMs.toFloat()).coerceIn(startFrac, 1f)
     val trimmedMs = (trimEndMs - trimStartMs).coerceAtLeast(0L)
+    val isTrimmed = trimStartMs > 20L || trimEndMs < safeTotalMs - 20L
+
+    // Latest state references so continuous horizontal drag gestures never use stale bounds
+    val currentStartMs by rememberUpdatedState(trimStartMs)
+    val currentEndMs by rememberUpdatedState(trimEndMs)
+    val currentOnTrimChanged by rememberUpdatedState(onTrimChanged)
+
+    var draggingStart by remember { mutableStateOf(false) }
+    var draggingEnd by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -78,99 +110,278 @@ fun TrimFilmstripBar(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Filmstrip visual track with shaded excluded wings
-        Box(
+        val handleVisualWidthDp = 18.dp
+        val handleHitWidthDp = 48.dp
+        val trackHeightDp = 64.dp
+        val density = LocalDensity.current
+
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(
-                    width = 1.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    shape = RoundedCornerShape(16.dp),
-                ),
+                .height(trackHeightDp + 10.dp)
+                .testTag("trim_range_slider"),
         ) {
-            if (thumbnails.isNotEmpty()) {
+            val totalWidthPx = with(density) { maxWidth.toPx() }
+            val handleVisualPx = with(density) { handleVisualWidthDp.toPx() }
+            val handleHitPx = with(density) { handleHitWidthDp.toPx() }
+            // Inner filmstrip horizontal span between the two resting handle centers
+            val insetPx = handleVisualPx
+            val trackUsablePx = (totalWidthPx - insetPx * 2f).coerceAtLeast(1f)
+
+            val startEdgePx = insetPx + startFrac * trackUsablePx
+            val endEdgePx = insetPx + endFrac * trackUsablePx
+
+            // Filmstrip visual track (completely passive — never steals vertical scroll or taps)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = handleVisualWidthDp / 2)
+                    .height(trackHeightDp)
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(16.dp),
+                    ),
+            ) {
+                if (thumbnails.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        thumbnails.forEach { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+                        }
+                    }
+                }
+
+                // Shaded excluded wings + crisp blush-pink active frame border
                 Row(modifier = Modifier.fillMaxSize()) {
-                    thumbnails.forEach { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                    if (startFrac > 0.002f) {
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
+                                .weight(startFrac)
+                                .fillMaxHeight()
+                                .background(Color(0xAD210D17)),
+                        )
+                    }
+                    val activeWeight = (endFrac - startFrac).coerceAtLeast(0.01f)
+                    Box(
+                        modifier = Modifier
+                            .weight(activeWeight)
+                            .fillMaxHeight()
+                            .border(
+                                width = 3.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(6.dp),
+                            ),
+                    )
+                    val rightWeight = (1f - endFrac)
+                    if (rightWeight > 0.002f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(rightWeight)
+                                .fillMaxHeight()
+                                .background(Color(0xAD210D17)),
                         )
                     }
                 }
             }
 
-            // Shaded overlays outside the active trim range
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (startFrac > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(startFrac)
-                            .fillMaxHeight()
-                            .background(Color(0xA6200D16)),
-                    )
-                }
-                val activeWeight = (endFrac - startFrac).coerceAtLeast(0.02f)
-                Box(
-                    modifier = Modifier
-                        .weight(activeWeight)
-                        .fillMaxHeight()
-                        .border(
-                            width = 2.5.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(12.dp),
-                        ),
+            // Left ("In") Handle — horizontal drag ONLY; vertical swipes fall through to page scroll
+            val startHandleDesc = stringResource(R.string.cd_trim_start_handle)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (startEdgePx - handleHitPx / 2f).roundToInt(),
+                            y = 0,
+                        )
+                    }
+                    .width(handleHitWidthDp)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = startHandleDesc }
+                    .pointerInput(safeTotalMs, trackUsablePx) {
+                        var dragStartMs = 0L
+                        var cumulativePx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                draggingStart = true
+                                dragStartMs = currentStartMs
+                                cumulativePx = 0f
+                            },
+                            onDragEnd = { draggingStart = false },
+                            onDragCancel = { draggingStart = false },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                cumulativePx += dragAmount
+                                val deltaMs = ((cumulativePx / trackUsablePx) * safeTotalMs).roundToLong()
+                                val maxAllowedStart = (currentEndMs - minSpanMs).coerceAtLeast(0L)
+                                val nextStart = (dragStartMs + deltaMs).coerceIn(0L, maxAllowedStart)
+                                currentOnTrimChanged(nextStart, currentEndMs)
+                            },
+                        )
+                    }
+                    .testTag("trim_handle_start"),
+            ) {
+                TrimHandlePill(
+                    isDragging = draggingStart,
+                    isStart = true,
                 )
-                val rightWeight = (1f - endFrac)
-                if (rightWeight > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .weight(rightWeight)
-                            .fillMaxHeight()
-                            .background(Color(0xA6200D16)),
-                    )
-                }
+            }
+
+            // Right ("Out") Handle — horizontal drag ONLY; vertical swipes fall through to page scroll
+            val endHandleDesc = stringResource(R.string.cd_trim_end_handle)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (endEdgePx - handleHitPx / 2f).roundToInt(),
+                            y = 0,
+                        )
+                    }
+                    .width(handleHitWidthDp)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = endHandleDesc }
+                    .pointerInput(safeTotalMs, trackUsablePx) {
+                        var dragEndMs = safeTotalMs
+                        var cumulativePx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                draggingEnd = true
+                                dragEndMs = currentEndMs
+                                cumulativePx = 0f
+                            },
+                            onDragEnd = { draggingEnd = false },
+                            onDragCancel = { draggingEnd = false },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                cumulativePx += dragAmount
+                                val deltaMs = ((cumulativePx / trackUsablePx) * safeTotalMs).roundToLong()
+                                val minAllowedEnd = (currentStartMs + minSpanMs).coerceAtMost(safeTotalMs)
+                                val nextEnd = (dragEndMs + deltaMs).coerceIn(minAllowedEnd, safeTotalMs)
+                                currentOnTrimChanged(currentStartMs, nextEnd)
+                            },
+                        )
+                    }
+                    .testTag("trim_handle_end"),
+            ) {
+                TrimHandlePill(
+                    isDragging = draggingEnd,
+                    isStart = false,
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        RangeSlider(
-            value = trimStartMs.toFloat()..trimEndMs.toFloat(),
-            onValueChange = { range ->
-                onTrimChanged(range.start.toLong(), range.endInclusive.toLong())
-            },
-            valueRange = 0f..safeTotal,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("trim_range_slider"),
-        )
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "In ${formatDurationMs(trimStartMs)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (draggingStart) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
+
+            if (isTrimmed) {
+                Surface(
+                    onClick = { onTrimChanged(0L, safeTotalMs) },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.testTag("trim_reset_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.trim_reset_full),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.trim_drag_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+
             Text(
                 text = "Out ${formatDurationMs(trimEndMs)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (draggingEnd) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
+        }
+    }
+}
+
+@Composable
+private fun TrimHandlePill(
+    isDragging: Boolean,
+    isStart: Boolean,
+) {
+    val pillShape = if (isStart) {
+        RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+    } else {
+        RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 12.dp, bottomEnd = 12.dp)
+    }
+
+    Surface(
+        shape = pillShape,
+        color = if (isDragging) {
+            MaterialTheme.colorScheme.tertiary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        shadowElevation = if (isDragging) 6.dp else 3.dp,
+        modifier = Modifier
+            .width(if (isDragging) 20.dp else 18.dp)
+            .height(68.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)),
+                    )
+                }
+            }
         }
     }
 }

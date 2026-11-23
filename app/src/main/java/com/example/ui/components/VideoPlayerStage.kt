@@ -43,6 +43,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -55,7 +58,8 @@ import kotlinx.coroutines.delay
 
 /**
  * Reusable Media3 ExoPlayer video stage supporting trimmed loop bounds, live preview speed,
- * and instant tap-to-play/pause with plush strawberry-milk pill overlays.
+ * instant tap-to-play/pause, and lifecycle-aware auto-pause on screen-off so hardware video
+ * decoders are freed immediately for background slow-motion rendering.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -70,7 +74,9 @@ fun VideoPlayerStage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var isPlaying by remember { mutableStateOf(true) }
+    var resumeAfterForeground by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(trimStartMs) }
     var totalDurationMs by remember { mutableLongStateOf(0L) }
 
@@ -103,6 +109,28 @@ fun VideoPlayerStage(
     LaunchedEffect(playbackSpeed, muteAudio) {
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.125f, 2f))
         exoPlayer.volume = if (muteAudio) 0f else 1f
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    resumeAfterForeground = exoPlayer.playWhenReady && exoPlayer.isPlaying
+                    exoPlayer.pause()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (resumeAfterForeground) {
+                        exoPlayer.play()
+                        resumeAfterForeground = false
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
     }
 
     DisposableEffect(exoPlayer) {

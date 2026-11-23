@@ -140,10 +140,11 @@ object MediaExportHelper {
                     return@withContext uri to originalName
                 }
 
-                // Prune older staged imports while keeping the latest 3 so any concurrent
-                // background render reading a previous staged clip is never disrupted.
+                // Prune older staged imports while protecting any file currently active or
+                // waiting in the PurrMo render queue plus the latest 3 imports.
+                val protectedPaths = com.example.service.RenderServiceController.referencedInputPaths()
                 stageDir.listFiles()
-                    ?.filter { it.isFile }
+                    ?.filter { it.isFile && it.absolutePath !in protectedPaths }
                     ?.sortedByDescending { it.lastModified() }
                     ?.drop(3)
                     ?.forEach { oldFile -> runCatching { oldFile.delete() } }

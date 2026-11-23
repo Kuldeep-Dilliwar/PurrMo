@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.MovieCreation
@@ -108,6 +109,7 @@ import java.io.File
 fun StudioScreen(
     uiState: StudioUiState,
     recentClips: List<SlowMoClipEntity>,
+    queuedWaitingCount: Int = 0,
     onPickVideo: (Uri) -> Unit,
     onTrySampleClip: () -> Unit,
     onUpdateTrim: (Long, Long) -> Unit,
@@ -174,6 +176,7 @@ fun StudioScreen(
     if (uiState.renderState is RenderState.Rendering && !uiState.isRenderDialogMinimized) {
         RenderProgressDialog(
             progress = uiState.renderState.progress,
+            queuedWaitingCount = queuedWaitingCount,
             onMinimize = onMinimizeRender,
             onCancel = onCancelRender,
         )
@@ -1008,11 +1011,11 @@ private fun StudioEditorContent(
             }
         }
 
-        // Primary Create PurrMo Action Button
-        val isRenderBusy = uiState.renderState is RenderState.Rendering
+        // Primary Create PurrMo / Add to Queue Action Button (never blocks the user!)
+        val isQueueActive = uiState.renderState is RenderState.Rendering
         Button(
             onClick = onStartRender,
-            enabled = !isRenderBusy && !uiState.isLoadingVideo,
+            enabled = !uiState.isLoadingVideo,
             shape = RoundedCornerShape(50),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
             modifier = Modifier
@@ -1020,22 +1023,19 @@ private fun StudioEditorContent(
                 .height(56.dp)
                 .testTag("create_purrmo_button"),
         ) {
-            if (isRenderBusy) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            Icon(
+                imageVector = if (isQueueActive) {
+                    Icons.AutoMirrored.Rounded.PlaylistAdd
+                } else {
+                    Icons.Rounded.AutoAwesome
+                },
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (isRenderBusy) {
-                    stringResource(R.string.action_render_busy)
+                text = if (isQueueActive) {
+                    "${stringResource(R.string.action_add_to_queue)} · ${uiState.speedPreset.label}"
                 } else {
                     "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label}"
                 },

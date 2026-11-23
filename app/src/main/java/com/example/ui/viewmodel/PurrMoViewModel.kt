@@ -15,6 +15,7 @@ import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.VideoMetadata
 import com.example.service.RenderJobRequest
+import com.example.service.RenderQueueSnapshot
 import com.example.service.RenderServiceController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,6 +74,8 @@ class PurrMoViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = emptyList(),
         )
+
+    val queueSnapshot: StateFlow<RenderQueueSnapshot> = RenderServiceController.queueSnapshot
 
     init {
         viewModelScope.launch {
@@ -232,11 +235,10 @@ class PurrMoViewModel(
     fun startRender() {
         val state = _uiState.value
         val source = state.sourceVideo ?: return
-        if (state.renderState is RenderState.Rendering) return
 
-        _uiState.update { it.copy(isRenderDialogMinimized = false) }
-        RenderServiceController.startRender(
-            context = getApplication(),
+        val app = getApplication<Application>()
+        val outcome = RenderServiceController.enqueueRender(
+            context = app,
             request = RenderJobRequest(
                 inputUri = source.uri,
                 displayName = source.displayName,
@@ -245,8 +247,45 @@ class PurrMoViewModel(
                 speedPreset = state.speedPreset,
                 smoothnessPreset = state.smoothnessPreset,
                 muteAudio = state.muteAudio || !source.hasAudio,
+                previewBitmap = source.filmstripThumbnails.firstOrNull(),
             ),
         )
+
+        if (outcome.startedImmediately) {
+            _uiState.update { it.copy(isRenderDialogMinimized = false) }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isRenderDialogMinimized = true,
+                    snackbarMessage = app.getString(
+                        com.example.R.string.queue_added_snackbar,
+                        outcome.queuePosition,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun moveQueuedJobUp(jobId: Long) {
+        RenderServiceController.moveQueuedJobUp(getApplication(), jobId)
+    }
+
+    fun moveQueuedJobDown(jobId: Long) {
+        RenderServiceController.moveQueuedJobDown(getApplication(), jobId)
+    }
+
+    fun moveQueuedJobToNext(jobId: Long) {
+        RenderServiceController.moveQueuedJobToNext(getApplication(), jobId)
+    }
+
+    fun removeQueuedJob(jobId: Long) {
+        val removed = RenderServiceController.removeQueuedJob(getApplication(), jobId)
+        if (removed) {
+            val app = getApplication<Application>()
+            _uiState.update {
+                it.copy(snackbarMessage = app.getString(com.example.R.string.queue_removed_snackbar))
+            }
+        }
     }
 
     fun minimizeRenderDialog() {
@@ -263,11 +302,22 @@ class PurrMoViewModel(
     }
 
     fun cancelRender() {
-        RenderServiceController.requestCancel(getApplication())
+        RenderServiceController.cancelCurrentJob(getApplication())
+        _uiState.update {
+            it.copy(
+                isRenderDialogMinimized = true,
+                snackbarMessage = "Render cancelled gently.",
+            )
+        }
+    }
+
+    fun cancelAllRenders() {
+        RenderServiceController.cancelAll(getApplication())
+        val app = getApplication<Application>()
         _uiState.update {
             it.copy(
                 isRenderDialogMinimized = false,
-                snackbarMessage = "Render cancelled gently.",
+                snackbarMessage = app.getString(com.example.R.string.queue_all_cancelled_snackbar),
             )
         }
     }

@@ -30,13 +30,25 @@ object PurrMoNotifications {
     const val CHANNEL_COMPLETE_ID = "purrmo_render_complete"
 
     const val NOTIFICATION_ID_PROGRESS = 1001
-    const val NOTIFICATION_ID_COMPLETE = 1002
+    const val NOTIFICATION_ID_BATCH_SUMMARY = 1002
+    const val NOTIFICATION_ID_ERROR = 1003
+    private const val NOTIFICATION_ID_CLIP_BASE = 2000
+
+    private const val GROUP_COMPLETED_CLIPS = "com.example.purrmo.GROUP_COMPLETED_CLIPS"
 
     const val EXTRA_OPEN_CLIP_ID = "extra_open_clip_id"
+    const val EXTRA_OPEN_MY_CLIPS = "extra_open_my_clips"
+    const val EXTRA_OPEN_QUEUE_SHEET = "extra_open_queue_sheet"
 
     private const val BERRY_ROSE_ARGB = 0xFFD84B7E.toInt()
     private const val MAX_LARGE_ICON_PX = 128
     private const val MAX_BIG_PICTURE_PX = 512
+
+    @Volatile
+    private var cachedRenderingCatAvatar: Bitmap? = null
+
+    @Volatile
+    private var cachedPurrMoLogoAvatar: Bitmap? = null
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -86,22 +98,26 @@ object PurrMoNotifications {
         context: Context,
         clipTitle: String,
         progress: RenderProgress,
+        currentIndex: Int = 1,
+        totalInBatch: Int = 1,
+        waitingCount: Int = 0,
     ): Notification {
         ensureChannels(context)
         val pct = (progress.fraction * 100f).roundToInt().coerceIn(0, 100)
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+        val openQueueIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_QUEUE_SHEET, true)
         }
         val openPending = PendingIntent.getActivity(
             context,
             0,
-            openAppIntent,
+            openQueueIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val cancelIntent = Intent(context, SlowMoRenderService::class.java).apply {
-            action = SlowMoRenderService.ACTION_CANCEL_RENDER
+            action = SlowMoRenderService.ACTION_CANCEL_ALL
         }
         val cancelPending = PendingIntent.getService(
             context,
@@ -110,20 +126,22 @@ object PurrMoNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        // Strictly bounded to <= 128x128 RGB_565 (~32 KB) to stay far below Android's 1 MB Binder cap
-        val catAvatar = decodeBoundedResourceBitmap(
-            context = context,
-            resId = R.drawable.img_purrmo_rendering_cat,
-            maxDimPx = MAX_LARGE_ICON_PX,
-        )
-        val subLine = "$pct% · ${progress.generatedOutputFrames} smooth frames · Safe to lock screen"
+        val catAvatar = getCachedRenderingCatAvatar(context)
+        val batchTitle = if (totalInBatch > 1) {
+            "PurrMo is weaving ($currentIndex of $totalInBatch)… 🐾"
+        } else {
+            context.getString(R.string.notif_progress_title)
+        }
+        val queueSuffix = if (waitingCount > 0) " · $waitingCount in queue" else ""
+        val contentLine = "$clipTitle · $pct%$queueSuffix"
+        val subLine = "$pct% · ${progress.generatedOutputFrames} smooth frames$queueSuffix"
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
-            .apply { if (catAvatar != null) setLargeIcon(catAvatar) }
+            .apply { if (catAvatar != null && !catAvatar.isRecycled) setLargeIcon(catAvatar) }
             .setColor(BERRY_ROSE_ARGB)
-            .setContentTitle(context.getString(R.string.notif_progress_title))
-            .setContentText("$clipTitle · $pct% woven")
+            .setContentTitle(batchTitle)
+            .setContentText(contentLine)
             .setStyle(
                 NotificationCompat.BigTextStyle()
                     .bigText("$clipTitle\n$subLine\n${progress.stageLabel}"),
@@ -133,21 +151,33 @@ object PurrMoNotifications {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPending)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                context.getString(R.string.action_cancel_render),
+                if (waitingCount > 0) {
+                    context.getString(R.string.queue_cancel_all)
+                } else {
+                    context.getString(R.string.action_cancel_render)
+                },
                 cancelPending,
             )
             .build()
     }
 
+    /**
+     * Posts a unique cute high-priority notification for each finished video so queued clips
+     * pop up individually instead of overwriting one another.
+     */
     fun postCompletionNotification(
         context: Context,
         clip: SlowMoClipEntity,
+        remainingInQueue: Int = 0,
     ) {
         if (!canPostNotifications(context)) return
         ensureChannels(context)
+
+        val uniqueClipNotifId = NOTIFICATION_ID_CLIP_BASE + ((clip.id % 10_000L).toInt().coerceAtLeast(1))
 
         val openClipIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -155,38 +185,40 @@ object PurrMoNotifications {
         }
         val openPending = PendingIntent.getActivity(
             context,
-            (clip.id % 10_000L).toInt() + 100,
+            uniqueClipNotifId,
             openClipIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val speedLabel = SpeedPreset.fromFactor(clip.speedFactor).label
         val durationLabel = formatDurationMs(clip.outputDurationMs)
-        val cuteBody = "\"${clip.title}\" is now $durationLabel of silky $speedLabel slow motion! Tap to watch, save & share ✨"
+        val queueNote = if (remainingInQueue > 0) {
+            " ($remainingInQueue more weaving in queue…)"
+        } else {
+            ""
+        }
+        val cuteBody = "\"${clip.title}\" is now $durationLabel of silky $speedLabel slow motion!$queueNote Tap to watch ✨"
 
         val previewBitmap = loadClipThumbOrFallback(context, clip.thumbnailPath)
-        val catIcon = decodeBoundedResourceBitmap(
-            context = context,
-            resId = R.drawable.ic_purrmo_logo,
-            maxDimPx = MAX_LARGE_ICON_PX,
-        )
+        val catIcon = getCachedLogoAvatar(context)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETE_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
-            .apply { (catIcon ?: previewBitmap)?.let { setLargeIcon(it) } }
+            .apply { (catIcon ?: previewBitmap)?.takeIf { !it.isRecycled }?.let { setLargeIcon(it) } }
             .setColor(BERRY_ROSE_ARGB)
             .setContentTitle(context.getString(R.string.notif_complete_title))
             .setContentText(cuteBody)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setGroup(GROUP_COMPLETED_CLIPS)
             .setAutoCancel(true)
             .setContentIntent(openPending)
 
-        if (previewBitmap != null) {
+        if (previewBitmap != null && !previewBitmap.isRecycled) {
             builder.setStyle(
                 NotificationCompat.BigPictureStyle()
                     .bigPicture(previewBitmap)
-                    .bigLargeIcon(catIcon)
+                    .bigLargeIcon(catIcon?.takeIf { !it.isRecycled })
                     .setSummaryText(cuteBody),
             )
         } else {
@@ -194,12 +226,67 @@ object PurrMoNotifications {
         }
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_COMPLETE, builder.build())
+            NotificationManagerCompat.from(context).notify(uniqueClipNotifId, builder.build())
+        }
+    }
+
+    /**
+     * Posts a celebratory all-done summary notification when a multi-video batch finishes draining.
+     */
+    fun postBatchAllDoneNotification(
+        context: Context,
+        completedClips: List<SlowMoClipEntity>,
+    ) {
+        if (completedClips.size < 2 || !canPostNotifications(context)) return
+        ensureChannels(context)
+
+        val openClipsIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_MY_CLIPS, true)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID_BATCH_SUMMARY,
+            openClipsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val title = context.getString(R.string.notif_batch_complete_title, completedClips.size)
+        val summaryLine = "All ${completedClips.size} silky slow-mo videos are saved in My Clips! Tap to watch & share 🐾"
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(title)
+            .setSummaryText("PurrMo Batch Complete")
+        completedClips.take(5).forEach { clip ->
+            inboxStyle.addLine("🐾 ${clip.title} · ${formatDurationMs(clip.outputDurationMs)}")
+        }
+        if (completedClips.size > 5) {
+            inboxStyle.addLine("+ ${completedClips.size - 5} more silky clips")
+        }
+
+        val catIcon = getCachedLogoAvatar(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETE_ID)
+            .setSmallIcon(R.drawable.ic_cat_notif)
+            .apply { catIcon?.takeIf { !it.isRecycled }?.let { setLargeIcon(it) } }
+            .setColor(BERRY_ROSE_ARGB)
+            .setContentTitle(title)
+            .setContentText(summaryLine)
+            .setStyle(inboxStyle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setGroup(GROUP_COMPLETED_CLIPS)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_BATCH_SUMMARY, notification)
         }
     }
 
     fun postErrorNotification(
         context: Context,
+        clipTitle: String,
         errorMessage: String,
     ) {
         if (!canPostNotifications(context)) return
@@ -210,24 +297,25 @@ object PurrMoNotifications {
         }
         val openPending = PendingIntent.getActivity(
             context,
-            2,
+            NOTIFICATION_ID_ERROR,
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val body = "\"$clipTitle\": $errorMessage"
         val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETE_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
             .setColor(BERRY_ROSE_ARGB)
             .setContentTitle(context.getString(R.string.notif_error_title))
-            .setContentText(errorMessage)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(errorMessage))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(openPending)
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_COMPLETE, notification)
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ERROR, notification)
         }
     }
 
@@ -240,6 +328,26 @@ object PurrMoNotifications {
             if (!granted) return false
         }
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    private fun getCachedRenderingCatAvatar(context: Context): Bitmap? {
+        val existing = cachedRenderingCatAvatar
+        if (existing != null && !existing.isRecycled) return existing
+        return decodeBoundedResourceBitmap(
+            context = context,
+            resId = R.drawable.img_purrmo_rendering_cat,
+            maxDimPx = MAX_LARGE_ICON_PX,
+        ).also { cachedRenderingCatAvatar = it }
+    }
+
+    private fun getCachedLogoAvatar(context: Context): Bitmap? {
+        val existing = cachedPurrMoLogoAvatar
+        if (existing != null && !existing.isRecycled) return existing
+        return decodeBoundedResourceBitmap(
+            context = context,
+            resId = R.drawable.ic_purrmo_logo,
+            maxDimPx = MAX_LARGE_ICON_PX,
+        ).also { cachedPurrMoLogoAvatar = it }
     }
 
     private fun loadClipThumbOrFallback(context: Context, thumbnailPath: String): Bitmap? {
