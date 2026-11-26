@@ -69,6 +69,7 @@ import com.example.service.BatteryOptimizationHelper
 import com.example.service.QueuedRenderJob
 import com.example.service.RenderQueueSnapshot
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -265,7 +266,7 @@ fun RenderQueueSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${activeJob.speedPreset.label} · ${activeJob.smoothnessPreset.displayName} · ${formatDurationMs(activeJob.trimmedDurationMs)} → ${formatDurationMs(activeJob.projectedOutputDurationMs)}",
+                                    text = "${activeJob.speedPreset.label} · ${activeJob.outputQuality.displayName} · ${activeJob.smoothnessPreset.displayName} · ${formatDurationMs(activeJob.trimmedDurationMs)} → ${formatDurationMs(activeJob.projectedOutputDurationMs)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -297,8 +298,13 @@ fun RenderQueueSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val liveFpsText = if ((activeProgress?.currentFps ?: 0f) >= 0.5f) {
+                                " · ${String.format(Locale.US, "%.1f", activeProgress!!.currentFps)} fps"
+                            } else {
+                                ""
+                            }
                             Text(
-                                text = activeProgress?.stageLabel ?: "Weaving silky frames…",
+                                text = "${activeProgress?.stageLabel ?: "Weaving silky frames…"}$liveFpsText",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
@@ -416,7 +422,7 @@ fun RenderQueueSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "${formatDurationMs(clip.outputDurationMs)} · Tap to watch & save",
+                                        text = "${clip.width}×${clip.height} · ${formatDurationMs(clip.outputDurationMs)} · Tap to watch",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -485,7 +491,7 @@ private fun QueuedJobRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${job.speedPreset.label} · ${job.smoothnessPreset.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
+                        text = "${job.speedPreset.label} · ${job.outputQuality.displayName} · ${job.smoothnessPreset.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ClipRepository
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
+import com.example.engine.OutputQualityPreset
 import com.example.engine.RenderProgress
 import com.example.engine.SampleCatClipGenerator
 import com.example.engine.SmoothnessPreset
@@ -34,7 +35,11 @@ enum class PreviewMode {
 sealed interface RenderState {
     data object Idle : RenderState
     data class Rendering(val progress: RenderProgress) : RenderState
-    data class Completed(val clip: SlowMoClipEntity) : RenderState
+    data class Completed(
+        val clip: SlowMoClipEntity,
+        val renderElapsedMs: Long = 0L,
+        val averageRenderFps: Float = 0f,
+    ) : RenderState
     data class Error(val message: String) : RenderState
 }
 
@@ -46,6 +51,7 @@ data class StudioUiState(
     val trimEndMs: Long = 0L,
     val speedPreset: SpeedPreset = SpeedPreset.QUARTER,
     val smoothnessPreset: SmoothnessPreset = SmoothnessPreset.BALANCED,
+    val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val muteAudio: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.ORIGINAL,
     val renderState: RenderState = RenderState.Idle,
@@ -212,6 +218,11 @@ class PurrMoViewModel(
         _uiState.update { it.copy(smoothnessPreset = preset) }
     }
 
+    fun selectOutputQuality(preset: OutputQualityPreset) {
+        RenderServiceController.resetIfNotRendering()
+        _uiState.update { it.copy(outputQuality = preset) }
+    }
+
     fun setMuteAudio(muted: Boolean) {
         _uiState.update { it.copy(muteAudio = muted) }
     }
@@ -246,6 +257,7 @@ class PurrMoViewModel(
                 trimEndMs = state.trimEndMs,
                 speedPreset = state.speedPreset,
                 smoothnessPreset = state.smoothnessPreset,
+                outputQuality = state.outputQuality,
                 muteAudio = state.muteAudio || !source.hasAudio,
                 previewBitmap = source.filmstripThumbnails.firstOrNull(),
             ),
@@ -338,7 +350,7 @@ class PurrMoViewModel(
                 val current = RenderServiceController.renderState.value
                 if (current is RenderState.Completed && current.clip.id == clip.id) {
                     RenderServiceController.updateState(
-                        RenderState.Completed(current.clip.copy(savedToGallery = true)),
+                        current.copy(clip = current.clip.copy(savedToGallery = true)),
                     )
                 }
                 _uiState.update {
@@ -358,7 +370,7 @@ class PurrMoViewModel(
             val current = RenderServiceController.renderState.value
             if (current is RenderState.Completed && current.clip.id == id) {
                 RenderServiceController.updateState(
-                    RenderState.Completed(current.clip.copy(title = newTitle.trim())),
+                    current.copy(clip = current.clip.copy(title = newTitle.trim())),
                 )
             }
             _uiState.update { it.copy(snackbarMessage = "Clip renamed.") }

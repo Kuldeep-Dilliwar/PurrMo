@@ -46,11 +46,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -94,6 +96,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
+import com.example.engine.OutputQualityPreset
+import com.example.engine.OutputResolutionHelper
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.ui.components.RenderProgressDialog
@@ -104,6 +108,7 @@ import com.example.ui.viewmodel.PreviewMode
 import com.example.ui.viewmodel.RenderState
 import com.example.ui.viewmodel.StudioUiState
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun StudioScreen(
@@ -115,6 +120,7 @@ fun StudioScreen(
     onUpdateTrim: (Long, Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
     onStartRender: () -> Unit,
@@ -207,6 +213,7 @@ fun StudioScreen(
                 onUpdateTrim = onUpdateTrim,
                 onSelectSpeed = onSelectSpeed,
                 onSelectSmoothness = onSelectSmoothness,
+                onSelectOutputQuality = onSelectOutputQuality,
                 onSetMuteAudio = onSetMuteAudio,
                 onSetPreviewMode = onSetPreviewMode,
                 onStartRender = triggerRenderWithNotificationCheck,
@@ -562,6 +569,7 @@ private fun StudioEditorContent(
     onUpdateTrim: (Long, Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
     onStartRender: () -> Unit,
@@ -570,7 +578,8 @@ private fun StudioEditorContent(
     onShareClip: (SlowMoClipEntity) -> Unit,
 ) {
     val video = uiState.sourceVideo ?: return
-    val completedClip = (uiState.renderState as? RenderState.Completed)?.clip
+    val completedState = uiState.renderState as? RenderState.Completed
+    val completedClip = completedState?.clip
     val isShowingPurrMo = completedClip != null && uiState.previewMode == PreviewMode.PURRMO
 
     Column(
@@ -757,6 +766,71 @@ private fun StudioEditorContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         )
+                        // Output Resolution & Render Speed Stats Badges
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                modifier = Modifier.testTag("result_resolution_badge"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HighQuality,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            if (completedState != null && completedState.averageRenderFps >= 0.1f) {
+                                val fpsLabel = String.format(Locale.US, "%.1f", completedState.averageRenderFps)
+                                val elapsedSecLabel = String.format(
+                                    Locale.US,
+                                    "%.1f",
+                                    (completedState.renderElapsedMs / 1000f).coerceAtLeast(0.1f),
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                    modifier = Modifier.testTag("result_speed_badge"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Speed,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "$fpsLabel fps · ${elapsedSecLabel}s",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -953,6 +1027,113 @@ private fun StudioEditorContent(
                     }
                 }
 
+                // 3.5 Output Quality & Resolution Tier (Compact / Full HD / Original)
+                val (projectedW, projectedH) = remember(
+                    video.width,
+                    video.height,
+                    video.rotation,
+                    uiState.outputQuality,
+                ) {
+                    OutputResolutionHelper.resolveDisplayDimensions(
+                        rawWidth = video.width,
+                        rawHeight = video.height,
+                        rotation = video.rotation,
+                        preset = uiState.outputQuality,
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_output_quality),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.testTag("projected_resolution_badge"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.HighQuality,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "${projectedW}×${projectedH}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutputQualityPreset.entries.forEach { preset ->
+                            val selected = uiState.outputQuality == preset
+                            Surface(
+                                onClick = { onSelectOutputQuality(preset) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("output_quality_${preset.name.lowercase()}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = preset.shortHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 4. Soundtrack Toggle
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1035,11 +1216,13 @@ private fun StudioEditorContent(
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = if (isQueueActive) {
-                    "${stringResource(R.string.action_add_to_queue)} · ${uiState.speedPreset.label}"
+                    "${stringResource(R.string.action_add_to_queue)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
                 } else {
-                    "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label}"
+                    "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
                 },
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 

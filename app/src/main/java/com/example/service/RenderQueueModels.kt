@@ -8,13 +8,14 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import com.example.data.SlowMoClipEntity
+import com.example.engine.OutputQualityPreset
 import com.example.engine.RenderProgress
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 
 /**
  * Immutable snapshot of a user-configured slow-motion render job so queuing multiple clips (or
- * different trims/speeds of the same video) never mutates jobs waiting in the queue.
+ * different trims/speeds/qualities of the same video) never mutates jobs waiting in the queue.
  */
 data class QueuedRenderJob(
     val jobId: Long,
@@ -24,6 +25,7 @@ data class QueuedRenderJob(
     val trimEndMs: Long,
     val speedPreset: SpeedPreset,
     val smoothnessPreset: SmoothnessPreset,
+    val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 ) {

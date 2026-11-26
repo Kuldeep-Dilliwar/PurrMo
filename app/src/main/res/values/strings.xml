@@ -24,6 +24,7 @@
     <string name="label_trim_range">Trim Highlight</string>
     <string name="label_speed_preset">Slow-Mo Speed</string>
     <string name="label_smoothness_quality">Optical-Flow Smoothness</string>
+    <string name="label_output_quality">Output Quality</string>
     <string name="label_audio_track">Soundtrack</string>
     <string name="audio_mute_label">Mute (Dreamy)</string>
     <string name="audio_slowmo_label">Slow-Mo Audio</string>

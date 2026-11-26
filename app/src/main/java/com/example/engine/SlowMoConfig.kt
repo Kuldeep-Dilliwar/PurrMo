@@ -2,6 +2,10 @@ package com.example.engine
 
 import android.graphics.Bitmap
 import android.net.Uri
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 enum class SpeedPreset(
     val factor: Float,
@@ -53,6 +57,124 @@ enum class SmoothnessPreset(
     ),
 }
 
+/**
+ * User-selectable output resolution & bitrate tier.
+ * Defaults to [ORIGINAL] so HD/4K videos keep their full native resolution and sharp quality.
+ */
+enum class OutputQualityPreset(
+    val displayName: String,
+    val shortHint: String,
+    val maxLongSide: Int?,
+    val bitsPerPixelFactor: Double,
+    val minBitRate: Int,
+    val maxBitRate: Int,
+) {
+    COMPACT(
+        displayName = "Compact",
+        shortHint = "720p · Light",
+        maxLongSide = 720,
+        bitsPerPixelFactor = 0.17,
+        minBitRate = 2_000_000,
+        maxBitRate = 8_000_000,
+    ),
+    FULL_HD(
+        displayName = "Full HD",
+        shortHint = "Up to 1080p",
+        maxLongSide = 1920,
+        bitsPerPixelFactor = 0.24,
+        minBitRate = 4_000_000,
+        maxBitRate = 20_000_000,
+    ),
+    ORIGINAL(
+        displayName = "Original",
+        shortHint = "Native Res",
+        maxLongSide = null,
+        bitsPerPixelFactor = 0.30,
+        minBitRate = 5_000_000,
+        maxBitRate = 45_000_000,
+    ),
+}
+
+/**
+ * Pure resolution and bitrate calculator shared by both the Studio live preview badge and
+ * [SlowMoVideoProcessor] encoder configuration.
+ */
+object OutputResolutionHelper {
+
+    fun resolveWorkingDimensions(
+        rawWidth: Int,
+        rawHeight: Int,
+        preset: OutputQualityPreset,
+        alignment: Int = 2,
+        maxHardwareLongSide: Int = Int.MAX_VALUE,
+    ): Pair<Int, Int> {
+        val safeRawW = rawWidth.coerceAtLeast(64)
+        val safeRawH = rawHeight.coerceAtLeast(64)
+        val safeAlign = alignment.coerceAtLeast(2).let { if (it % 2 == 0) it else it + 1 }
+
+        val effectiveCap = min(preset.maxLongSide ?: Int.MAX_VALUE, maxHardwareLongSide)
+        val rawLongSide = max(safeRawW, safeRawH)
+        val scale = if (rawLongSide > effectiveCap) {
+            effectiveCap.toFloat() / rawLongSide.toFloat()
+        } else {
+            1f // Never upscale beyond the source resolution
+        }
+
+        val w = alignDownOrNearest(
+            value = (safeRawW * scale).roundToInt(),
+            alignment = safeAlign,
+            maxAllowed = effectiveCap,
+        ).coerceAtLeast(64)
+        val h = alignDownOrNearest(
+            value = (safeRawH * scale).roundToInt(),
+            alignment = safeAlign,
+            maxAllowed = effectiveCap,
+        ).coerceAtLeast(64)
+
+        return w to h
+    }
+
+    fun resolveDisplayDimensions(
+        rawWidth: Int,
+        rawHeight: Int,
+        rotation: Int,
+        preset: OutputQualityPreset,
+    ): Pair<Int, Int> {
+        val (workW, workH) = resolveWorkingDimensions(rawWidth, rawHeight, preset, alignment = 2)
+        return if (rotation == 90 || rotation == 270) workH to workW else workW to workH
+    }
+
+    fun resolveTargetBitRate(
+        width: Int,
+        height: Int,
+        fps: Int,
+        preset: OutputQualityPreset,
+        sourceBitRate: Int? = null,
+    ): Int {
+        val safeFps = fps.coerceIn(15, 60)
+        val computed = (width.toLong() * height.toLong() * safeFps.toLong() * preset.bitsPerPixelFactor)
+            .roundToLong()
+
+        val target = if (preset == OutputQualityPreset.ORIGINAL && sourceBitRate != null && sourceBitRate > 0) {
+            // Preserve crisp original source fidelity (with gentle headroom for newly warped frames)
+            max(computed, (sourceBitRate.toLong() * 115L) / 100L)
+        } else {
+            computed
+        }
+
+        return target.coerceIn(preset.minBitRate.toLong(), preset.maxBitRate.toLong()).toInt()
+    }
+
+    private fun alignDownOrNearest(value: Int, alignment: Int, maxAllowed: Int): Int {
+        val nearest = ((value + alignment / 2) / alignment) * alignment
+        return if (nearest <= maxAllowed) {
+            nearest
+        } else {
+            (value / alignment) * alignment
+        }
+    }
+}
+
 data class VideoMetadata(
     val uri: Uri,
     val displayName: String,
@@ -74,6 +196,8 @@ data class RenderProgress(
     val estimatedSourceFrames: Int,
     val generatedOutputFrames: Int,
     val stageLabel: String,
+    val currentFps: Float = 0f,
+    val elapsedMs: Long = 0L,
 )
 
 data class RenderResult(
@@ -85,4 +209,6 @@ data class RenderResult(
     val originalTrimDurationMs: Long,
     val outputDurationMs: Long,
     val totalOutputFrames: Int,
+    val renderElapsedMs: Long = 0L,
+    val averageRenderFps: Float = 0f,
 )

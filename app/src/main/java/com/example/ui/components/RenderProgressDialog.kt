@@ -45,6 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.engine.RenderProgress
 import com.example.service.BatteryOptimizationHelper
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -129,11 +130,17 @@ fun RenderProgressDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 val pct = (progress.fraction * 100f).roundToInt().coerceIn(0, 100)
+                val fpsSuffix = if (progress.currentFps >= 0.5f) {
+                    " · ${String.format(Locale.US, "%.1f", progress.currentFps)} fps"
+                } else {
+                    ""
+                }
                 val queueSuffix = if (queuedWaitingCount > 0) " · +$queuedWaitingCount queued" else ""
                 Text(
-                    text = "$pct% · ${progress.generatedOutputFrames} smooth frames$queueSuffix",
+                    text = "$pct% · ${progress.generatedOutputFrames} frames$fpsSuffix$queueSuffix",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))

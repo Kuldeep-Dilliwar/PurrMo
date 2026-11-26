@@ -17,6 +17,7 @@ import com.example.data.ClipRepository
 import com.example.data.PurrMoDatabase
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
+import com.example.engine.OutputQualityPreset
 import com.example.engine.RenderCancelledException
 import com.example.engine.RenderProgress
 import com.example.engine.SlowMoVideoProcessor
@@ -43,6 +44,7 @@ data class RenderJobRequest(
     val trimEndMs: Long,
     val speedPreset: SpeedPreset,
     val smoothnessPreset: SmoothnessPreset,
+    val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 )
@@ -98,6 +100,7 @@ object RenderServiceController {
             trimEndMs = request.trimEndMs,
             speedPreset = request.speedPreset,
             smoothnessPreset = request.smoothnessPreset,
+            outputQuality = request.outputQuality,
             muteAudio = request.muteAudio,
             previewBitmap = request.previewBitmap,
         )
@@ -382,6 +385,7 @@ object RenderServiceController {
                 trimEndMs = job.trimEndMs,
                 speedPreset = job.speedPreset,
                 smoothnessPreset = job.smoothnessPreset,
+                outputQuality = job.outputQuality,
                 muteAudio = job.muteAudio,
                 isCancelled = cancelCurrentFlag,
                 onProgress = { progress ->
@@ -402,7 +406,7 @@ object RenderServiceController {
                 filePath = result.outputFilePath,
                 thumbnailPath = result.thumbnailPath,
                 speedFactor = job.speedPreset.factor,
-                qualityPreset = job.smoothnessPreset.displayName,
+                qualityPreset = "${job.outputQuality.displayName} · ${job.smoothnessPreset.displayName}",
                 originalDurationMs = result.originalTrimDurationMs,
                 outputDurationMs = result.outputDurationMs,
                 width = result.outputWidth,
@@ -417,7 +421,13 @@ object RenderServiceController {
 
             val (remainingInQueue, _) = recordJobCompleted(savedEntity)
             if (remainingInQueue == 0) {
-                updateState(RenderState.Completed(savedEntity))
+                updateState(
+                    RenderState.Completed(
+                        clip = savedEntity,
+                        renderElapsedMs = result.renderElapsedMs,
+                        averageRenderFps = result.averageRenderFps,
+                    ),
+                )
             }
             PurrMoNotifications.postCompletionNotification(
                 context = appContext,

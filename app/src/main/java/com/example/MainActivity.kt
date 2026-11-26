@@ -491,6 +491,7 @@ private fun PurrMoAppShell(
                                 onUpdateTrim = viewModel::updateTrimRange,
                                 onSelectSpeed = viewModel::selectSpeedPreset,
                                 onSelectSmoothness = viewModel::selectSmoothnessPreset,
+                                onSelectOutputQuality = viewModel::selectOutputQuality,
                                 onSetMuteAudio = viewModel::setMuteAudio,
                                 onSetPreviewMode = viewModel::setPreviewMode,
                                 onStartRender = viewModel::startRender,

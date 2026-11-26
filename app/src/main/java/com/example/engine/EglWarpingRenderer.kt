@@ -12,21 +12,20 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 
 /**
- * Headless EGL14 + OpenGL ES 3.0 bidirectional optical-flow warping renderer.
+ * Headless EGL14 + OpenGL ES 3.0 bidirectional optical-flow warping renderer with:
  *
- * Implements the exact GLSL ES 3.0 warping mathematics:
- *   coordPrev = vTexCoord - flow * uT / uTexSize
- *   coordCurr = vTexCoord + flow * (1.0 - uT) / uTexSize
- *   fragColor = mix(colorPrev, colorCurr, uT)
- *
- * Key optimizations preserved & improved:
- * - GL_UNPACK_ALIGNMENT = 1 & GL_PACK_ALIGNMENT = 1 for cropped/odd resolutions.
- * - GL_NEAREST on float optical flow texture (GL_RG32F) for strict GLES 3.0 compliance.
- * - Prev/Curr/Flow textures uploaded ONCE outside the intermediate-frame interpolation loop.
- * - Renders directly into the MediaCodec H.264 encoder Surface with rotation applied in-shader,
- *   eliminating glReadPixels CPU bottlenecks and BGR/RGB "Smurf Vision" color swaps.
+ * 1. **Direct Planar YUV420 (`GL_R8`) GPU Upload**: Eliminates the single-threaded CPU YUV→RGBA
+ *    conversion bottleneck and shrinks CPU→GPU upload bandwidth by 2.6× per frame.
+ * 2. **O(1) Ping-Pong Texture Swapping + `glTexSubImage2D`**: Allocates texture storage ONCE and
+ *    swaps `prev` ↔ `curr` handles in zero time so only ONE incoming frame uploads per beat
+ *    (5.3× total bandwidth reduction at 1080p/4K!).
+ * 3. **True ITU-R BT.709 (HD) / BT.601 (SD) In-Shader Color Conversion**: Sharper, more faithful
+ *    HD color reproduction directly inside the GLSL ES 3.0 warping shader.
+ * 4. **Strict GLES 3.0 Compliance**: `GL_UNPACK_ALIGNMENT = 1`, `GL_NEAREST` on `GL_RG32F` flow
+ *    with automatic RGBA8 packed fallback if a GPU driver rejects `GL_RG32F`.
  */
 class EglWarpingRenderer(
     private val encoderSurface: Surface,
@@ -35,7 +34,11 @@ class EglWarpingRenderer(
     private val targetWidth: Int,
     private val targetHeight: Int,
     private val rotationDegrees: Int,
+    private val useBt709: Boolean,
 ) {
+    private val chromaWidth = (srcWidth / 2).coerceAtLeast(1)
+    private val chromaHeight = (srcHeight / 2).coerceAtLeast(1)
+
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -43,15 +46,29 @@ class EglWarpingRenderer(
     private var program: Int = 0
     private var vertexShader: Int = 0
     private var fragmentShader: Int = 0
-    private val textures = IntArray(3)
+
+    // 7 textures:
+    // Slot 0: [0]=Y0, [1]=U0, [2]=V0
+    // Slot 1: [3]=Y1, [4]=U1, [5]=V1
+    // Flow  : [6]=Flow (RG32F or RGBA8 fallback)
+    private val textures = IntArray(7)
+    private var prevSlot = 0
+    private var currSlot = 0
+    private var allocatedFlowW = -1
+    private var allocatedFlowH = -1
 
     private var posLoc = -1
     private var texLoc = -1
-    private var texPrevLoc = -1
-    private var texCurrLoc = -1
+    private var texPrevYLoc = -1
+    private var texPrevULoc = -1
+    private var texPrevVLoc = -1
+    private var texCurrYLoc = -1
+    private var texCurrULoc = -1
+    private var texCurrVLoc = -1
     private var texFlowLoc = -1
     private var texSizeLoc = -1
     private var tLoc = -1
+    private var useBt709Loc = -1
     private var packedFlowScaleLoc = -1
 
     private var usePackedFlowFallback = false
@@ -115,6 +132,7 @@ class EglWarpingRenderer(
 
         initEgl()
         initGlProgram(packedFallback = false)
+        allocateYuvTextureStorage()
     }
 
     private fun initEgl() {
@@ -138,7 +156,6 @@ class EglWarpingRenderer(
         val numConfigs = IntArray(1)
         var chosen = EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numConfigs, 0)
         if (!chosen || numConfigs[0] <= 0 || configs[0] == null) {
-            // Fallback without EGL_RECORDABLE_ANDROID if driver is strict
             val fallbackAttribs = intArrayOf(
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_RED_SIZE, 8,
@@ -168,7 +185,7 @@ class EglWarpingRenderer(
             "eglMakeCurrent failed"
         }
 
-        // Prevent memory alignment crashes on cropped / odd-resolution textures
+        // Prevent row alignment crashes on any non-4-byte-aligned resolution (e.g., 1080p / cropped)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
     }
@@ -182,7 +199,7 @@ class EglWarpingRenderer(
         }
 
         vertexShader = compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
-        val fragSource = if (packedFallback) FRAGMENT_SHADER_PACKED_FALLBACK else FRAGMENT_SHADER_RG32F
+        val fragSource = if (packedFallback) FRAGMENT_SHADER_YUV_PACKED else FRAGMENT_SHADER_YUV_RG32F
         fragmentShader = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSource)
 
         program = GLES30.glCreateProgram()
@@ -201,17 +218,27 @@ class EglWarpingRenderer(
         GLES30.glUseProgram(program)
         posLoc = GLES30.glGetAttribLocation(program, "aPosition")
         texLoc = GLES30.glGetAttribLocation(program, "aTexCoord")
-        texPrevLoc = GLES30.glGetUniformLocation(program, "uTexPrev")
-        texCurrLoc = GLES30.glGetUniformLocation(program, "uTexCurr")
+        texPrevYLoc = GLES30.glGetUniformLocation(program, "uTexPrevY")
+        texPrevULoc = GLES30.glGetUniformLocation(program, "uTexPrevU")
+        texPrevVLoc = GLES30.glGetUniformLocation(program, "uTexPrevV")
+        texCurrYLoc = GLES30.glGetUniformLocation(program, "uTexCurrY")
+        texCurrULoc = GLES30.glGetUniformLocation(program, "uTexCurrU")
+        texCurrVLoc = GLES30.glGetUniformLocation(program, "uTexCurrV")
         texFlowLoc = GLES30.glGetUniformLocation(program, "uTexFlow")
         texSizeLoc = GLES30.glGetUniformLocation(program, "uTexSize")
         tLoc = GLES30.glGetUniformLocation(program, "uT")
+        useBt709Loc = GLES30.glGetUniformLocation(program, "uUseBt709")
         packedFlowScaleLoc = GLES30.glGetUniformLocation(program, "uFlowMaxMag")
 
         GLES30.glUniform2f(texSizeLoc, srcWidth.toFloat(), srcHeight.toFloat())
-        GLES30.glUniform1i(texPrevLoc, 0)
-        GLES30.glUniform1i(texCurrLoc, 1)
-        GLES30.glUniform1i(texFlowLoc, 2)
+        GLES30.glUniform1i(useBt709Loc, if (useBt709) 1 else 0)
+        GLES30.glUniform1i(texPrevYLoc, 0)
+        GLES30.glUniform1i(texPrevULoc, 1)
+        GLES30.glUniform1i(texPrevVLoc, 2)
+        GLES30.glUniform1i(texCurrYLoc, 3)
+        GLES30.glUniform1i(texCurrULoc, 4)
+        GLES30.glUniform1i(texCurrVLoc, 5)
+        GLES30.glUniform1i(texFlowLoc, 6)
 
         GLES30.glVertexAttribPointer(posLoc, 2, GLES30.GL_FLOAT, false, 0, vertexBuffer)
         GLES30.glEnableVertexAttribArray(posLoc)
@@ -219,62 +246,149 @@ class EglWarpingRenderer(
         GLES30.glEnableVertexAttribArray(texLoc)
 
         if (textures[0] == 0) {
-            GLES30.glGenTextures(3, textures, 0)
+            GLES30.glGenTextures(textures.size, textures, 0)
         }
-        for (i in 0 until 3) {
+        for (i in textures.indices) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[i])
-            // Float textures (optical flow) require GL_NEAREST to function reliably in GLES 3.0
-            val filter = if (i == 2 && !packedFallback) GLES30.GL_NEAREST else GLES30.GL_LINEAR
+            val filter = if (i == TEX_FLOW_INDEX && !packedFallback) GLES30.GL_NEAREST else GLES30.GL_LINEAR
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         }
+        allocatedFlowW = -1
+        allocatedFlowH = -1
     }
 
     /**
-     * Uploads prevFrame, currFrame, and optical flow field ONCE outside the intermediate-frame loop.
+     * Pre-allocates all 6 planar `GL_R8` YUV textures ONCE so every frame update uses fast
+     * `glTexSubImage2D` with zero driver storage reallocation.
      */
-    fun uploadPairAndFlow(
-        prevRgba: ByteBuffer,
-        currRgba: ByteBuffer,
+    private fun allocateYuvTextureStorage() {
+        for (slot in 0..1) {
+            val base = slot * 3
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base])
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8,
+                srcWidth, srcHeight, 0,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, null,
+            )
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base + 1])
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8,
+                chromaWidth, chromaHeight, 0,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, null,
+            )
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base + 2])
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8,
+                chromaWidth, chromaHeight, 0,
+                GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, null,
+            )
+        }
+    }
+
+    /**
+     * Uploads the very first anchor frame into slot 0 and binds both prev & curr to slot 0
+     * with a tiny zero-flow texture.
+     */
+    fun uploadFirstFrame(yBuf: ByteBuffer, uBuf: ByteBuffer, vBuf: ByteBuffer) {
+        prevSlot = 0
+        currSlot = 0
+        GLES30.glUseProgram(program)
+        uploadYuvIntoSlot(slot = 0, yBuf = yBuf, uBuf = uBuf, vBuf = vBuf)
+        bindSlotTextureUnits()
+        uploadFlowTexture(FlowField(width = 2, height = 2, data = FloatArray(8)))
+    }
+
+    /**
+     * Ping-pong advances `prevSlot <- currSlot`, uploads ONLY the single incoming frame into the
+     * free slot via `glTexSubImage2D`, and uploads the optical flow field ONCE outside the
+     * intermediate-frame interpolation loop.
+     */
+    fun advanceAndUploadNextFrame(
+        yBuf: ByteBuffer,
+        uBuf: ByteBuffer,
+        vBuf: ByteBuffer,
         flowField: FlowField,
     ) {
-        prevRgba.position(0)
-        currRgba.position(0)
+        if (prevSlot == currSlot) {
+            prevSlot = 0
+            currSlot = 1
+        } else {
+            val oldCurr = currSlot
+            currSlot = prevSlot
+            prevSlot = oldCurr
+        }
 
         GLES30.glUseProgram(program)
-
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
-            srcWidth, srcHeight, 0,
-            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, prevRgba,
-        )
-
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[1])
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
-            srcWidth, srcHeight, 0,
-            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, currRgba,
-        )
-
+        uploadYuvIntoSlot(slot = currSlot, yBuf = yBuf, uBuf = uBuf, vBuf = vBuf)
+        bindSlotTextureUnits()
         uploadFlowTexture(flowField)
     }
 
-    /**
-     * Uploads a single frame to both prev & curr with zero flow for the very first frame.
-     */
-    fun uploadSingleFrame(frameRgba: ByteBuffer) {
-        val zeroFlow = FlowField(width = 2, height = 2, data = FloatArray(8))
-        uploadPairAndFlow(frameRgba, frameRgba, zeroFlow)
+    private fun uploadYuvIntoSlot(
+        slot: Int,
+        yBuf: ByteBuffer,
+        uBuf: ByteBuffer,
+        vBuf: ByteBuffer,
+    ) {
+        val base = slot * 3
+        yBuf.position(0)
+        uBuf.position(0)
+        vBuf.position(0)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base])
+        GLES30.glTexSubImage2D(
+            GLES30.GL_TEXTURE_2D, 0, 0, 0,
+            srcWidth, srcHeight,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, yBuf,
+        )
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base + 1])
+        GLES30.glTexSubImage2D(
+            GLES30.GL_TEXTURE_2D, 0, 0, 0,
+            chromaWidth, chromaHeight,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, uBuf,
+        )
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[base + 2])
+        GLES30.glTexSubImage2D(
+            GLES30.GL_TEXTURE_2D, 0, 0, 0,
+            chromaWidth, chromaHeight,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, vBuf,
+        )
+    }
+
+    private fun bindSlotTextureUnits() {
+        val prevBase = prevSlot * 3
+        val currBase = currSlot * 3
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[prevBase])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[prevBase + 1])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[prevBase + 2])
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[currBase])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[currBase + 1])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[currBase + 2])
     }
 
     private fun uploadFlowTexture(flowField: FlowField) {
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[TEX_FLOW_INDEX])
+
+        val sameDims = allocatedFlowW == flowField.width && allocatedFlowH == flowField.height
 
         if (!usePackedFlowFallback) {
             val neededFloats = flowField.data.size
@@ -287,32 +401,41 @@ class EglWarpingRenderer(
             buf.put(flowField.data)
             buf.position(0)
 
-            // Clear stale errors before testing GL_RG32F upload
-            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
-
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RG32F,
-                flowField.width, flowField.height, 0,
-                GLES30.GL_RG, GLES30.GL_FLOAT, buf,
-            )
-
-            val err = GLES30.glGetError()
-            if (err != GLES30.GL_NO_ERROR) {
-                Log.w(TAG, "GL_RG32F returned error $err on this GPU driver; switching to packed RGBA8 flow texture.")
-                initGlProgram(packedFallback = true)
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
-                uploadPackedFlow(flowField)
+            if (sameDims) {
+                GLES30.glTexSubImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, 0, 0,
+                    flowField.width, flowField.height,
+                    GLES30.GL_RG, GLES30.GL_FLOAT, buf,
+                )
+            } else {
+                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RG32F,
+                    flowField.width, flowField.height, 0,
+                    GLES30.GL_RG, GLES30.GL_FLOAT, buf,
+                )
+                val err = GLES30.glGetError()
+                if (err != GLES30.GL_NO_ERROR) {
+                    Log.w(TAG, "GL_RG32F returned error $err on this GPU driver; switching to packed RGBA8 flow.")
+                    initGlProgram(packedFallback = true)
+                    bindSlotTextureUnits()
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[TEX_FLOW_INDEX])
+                    uploadPackedFlow(flowField, reuseStorage = false)
+                } else {
+                    allocatedFlowW = flowField.width
+                    allocatedFlowH = flowField.height
+                }
             }
         } else {
-            uploadPackedFlow(flowField)
+            uploadPackedFlow(flowField, reuseStorage = sameDims)
         }
     }
 
-    private fun uploadPackedFlow(flowField: FlowField) {
+    private fun uploadPackedFlow(flowField: FlowField, reuseStorage: Boolean) {
         var maxMag = 1f
         for (v in flowField.data) {
-            val a = kotlin.math.abs(v)
+            val a = abs(v)
             if (a > maxMag) maxMag = a
         }
         val pixels = flowField.width * flowField.height
@@ -332,11 +455,21 @@ class EglWarpingRenderer(
         }
         buf.position(0)
         GLES30.glUniform1f(packedFlowScaleLoc, maxMag)
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
-            flowField.width, flowField.height, 0,
-            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf,
-        )
+        if (reuseStorage) {
+            GLES30.glTexSubImage2D(
+                GLES30.GL_TEXTURE_2D, 0, 0, 0,
+                flowField.width, flowField.height,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf,
+            )
+        } else {
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA,
+                flowField.width, flowField.height, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf,
+            )
+            allocatedFlowW = flowField.width
+            allocatedFlowH = flowField.height
+        }
     }
 
     /**
@@ -362,7 +495,7 @@ class EglWarpingRenderer(
                 EGL14.EGL_NO_CONTEXT,
             )
             if (textures[0] != 0) {
-                GLES30.glDeleteTextures(3, textures, 0)
+                GLES30.glDeleteTextures(textures.size, textures, 0)
                 textures.fill(0)
             }
             if (program != 0) {
@@ -386,7 +519,7 @@ class EglWarpingRenderer(
                 eglContext = EGL14.EGL_NO_CONTEXT
             }
             // Do NOT call eglTerminate on EGL_DEFAULT_DISPLAY: Android's HWUI / Compose RenderThread
-            // shares the process-wide default EGL display on many Adreno/Mali real-device drivers.
+            // shares the process-wide default EGL display on Adreno/Mali real-device drivers.
             eglDisplay = EGL14.EGL_NO_DISPLAY
         }
     }
@@ -408,6 +541,7 @@ class EglWarpingRenderer(
     companion object {
         private const val TAG = "EglWarpingRenderer"
         private const val EGL_RECORDABLE_ANDROID = 0x3142
+        private const val TEX_FLOW_INDEX = 6
 
         private const val VERTEX_SHADER =
             """#version 300 es
@@ -420,16 +554,44 @@ void main() {
 }
 """
 
-        private const val FRAGMENT_SHADER_RG32F =
+        private const val YUV_TO_RGB_FUNC =
+            """
+vec3 yuvToRgb(float yRaw, float uRaw, float vRaw) {
+  float y = max(0.0, (yRaw - 0.0627451) * 1.16438356);
+  float u = uRaw - 0.5;
+  float v = vRaw - 0.5;
+  if (uUseBt709 == 1) {
+    return clamp(vec3(
+      y + 1.792741 * v,
+      y - 0.213249 * u - 0.532909 * v,
+      y + 2.112402 * u
+    ), 0.0, 1.0);
+  } else {
+    return clamp(vec3(
+      y + 1.596027 * v,
+      y - 0.391762 * u - 0.812968 * v,
+      y + 2.017232 * u
+    ), 0.0, 1.0);
+  }
+}
+"""
+
+        private const val FRAGMENT_SHADER_YUV_RG32F =
             """#version 300 es
 precision mediump float;
-uniform sampler2D uTexPrev;
-uniform sampler2D uTexCurr;
+uniform sampler2D uTexPrevY;
+uniform sampler2D uTexPrevU;
+uniform sampler2D uTexPrevV;
+uniform sampler2D uTexCurrY;
+uniform sampler2D uTexCurrU;
+uniform sampler2D uTexCurrV;
 uniform sampler2D uTexFlow;
 uniform float uT;
 uniform vec2 uTexSize;
+uniform int uUseBt709;
 in vec2 vTexCoord;
 out vec4 fragColor;
+$YUV_TO_RGB_FUNC
 void main() {
   vec2 flow = texture(uTexFlow, vTexCoord).rg;
 
@@ -437,24 +599,38 @@ void main() {
   vec2 coordPrev = clamp(vTexCoord - flow * uT / uTexSize, vec2(0.0), vec2(1.0));
   vec2 coordCurr = clamp(vTexCoord + flow * (1.0 - uT) / uTexSize, vec2(0.0), vec2(1.0));
 
-  vec4 colorPrev = texture(uTexPrev, coordPrev);
-  vec4 colorCurr = texture(uTexCurr, coordCurr);
+  vec3 colorPrev = yuvToRgb(
+    texture(uTexPrevY, coordPrev).r,
+    texture(uTexPrevU, coordPrev).r,
+    texture(uTexPrevV, coordPrev).r
+  );
+  vec3 colorCurr = yuvToRgb(
+    texture(uTexCurrY, coordCurr).r,
+    texture(uTexCurrU, coordCurr).r,
+    texture(uTexCurrV, coordCurr).r
+  );
 
-  fragColor = mix(colorPrev, colorCurr, uT);
+  fragColor = vec4(mix(colorPrev, colorCurr, uT), 1.0);
 }
 """
 
-        private const val FRAGMENT_SHADER_PACKED_FALLBACK =
+        private const val FRAGMENT_SHADER_YUV_PACKED =
             """#version 300 es
 precision mediump float;
-uniform sampler2D uTexPrev;
-uniform sampler2D uTexCurr;
+uniform sampler2D uTexPrevY;
+uniform sampler2D uTexPrevU;
+uniform sampler2D uTexPrevV;
+uniform sampler2D uTexCurrY;
+uniform sampler2D uTexCurrU;
+uniform sampler2D uTexCurrV;
 uniform sampler2D uTexFlow;
 uniform float uT;
 uniform vec2 uTexSize;
+uniform int uUseBt709;
 uniform float uFlowMaxMag;
 in vec2 vTexCoord;
 out vec4 fragColor;
+$YUV_TO_RGB_FUNC
 void main() {
   vec4 packed = texture(uTexFlow, vTexCoord);
   float nx = (packed.r * 255.0 * 256.0 + packed.g * 255.0) / 65535.0;
@@ -464,10 +640,18 @@ void main() {
   vec2 coordPrev = clamp(vTexCoord - flow * uT / uTexSize, vec2(0.0), vec2(1.0));
   vec2 coordCurr = clamp(vTexCoord + flow * (1.0 - uT) / uTexSize, vec2(0.0), vec2(1.0));
 
-  vec4 colorPrev = texture(uTexPrev, coordPrev);
-  vec4 colorCurr = texture(uTexCurr, coordCurr);
+  vec3 colorPrev = yuvToRgb(
+    texture(uTexPrevY, coordPrev).r,
+    texture(uTexPrevU, coordPrev).r,
+    texture(uTexPrevV, coordPrev).r
+  );
+  vec3 colorCurr = yuvToRgb(
+    texture(uTexCurrY, coordCurr).r,
+    texture(uTexCurrU, coordCurr).r,
+    texture(uTexCurrV, coordCurr).r
+  );
 
-  fragColor = mix(colorPrev, colorCurr, uT);
+  fragColor = vec4(mix(colorPrev, colorCurr, uT), 1.0);
 }
 """
     }
