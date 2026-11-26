@@ -144,3 +144,11 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+// PurrMo uses Room KSP only in main sources; skipping empty unit-test KSP tasks avoids the
+// harmless KSP 2.3.5 headless AWT-EventQueue shutdown race in CI and speeds up test runs.
+tasks.matching {
+  it.name == "kspDebugUnitTestKotlin" || it.name == "kspReleaseUnitTestKotlin"
+}.configureEach {
+  enabled = false
+}

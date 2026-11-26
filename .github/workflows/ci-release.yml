@@ -33,6 +33,8 @@ jobs:
   build_and_test:
     name: Build, Test & Package APK
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Djava.awt.headless=true"
 
     steps:
       - name: Checkout repository
@@ -87,8 +89,14 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run unit tests (Optical Flow & core logic)
-        run: gradle :app:testDebugUnitTest --tests "com.example.DenseOpticalFlowTest" --tests "com.example.ExampleUnitTest"
+      - name: Run unit tests (Optical Flow, Quality, Queue & Share logic)
+        run: >-
+          gradle :app:testDebugUnitTest
+          --tests "com.example.DenseOpticalFlowTest"
+          --tests "com.example.OutputResolutionHelperTest"
+          --tests "com.example.RenderQueueOperationsTest"
+          --tests "com.example.SharedVideoIntentParserTest"
+          --tests "com.example.ExampleUnitTest"
 
       - name: Build installable Debug APK
         run: gradle :app:assembleDebug
