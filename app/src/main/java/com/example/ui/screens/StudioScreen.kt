@@ -41,21 +41,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.MovieCreation
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SlowMotionVideo
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -92,7 +79,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
@@ -100,6 +86,8 @@ import com.example.engine.OutputQualityPreset
 import com.example.engine.OutputResolutionHelper
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
+import com.example.ui.components.LocalThumbnailImage
+import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderProgressDialog
 import com.example.ui.components.TrimFilmstripBar
 import com.example.ui.components.VideoPlayerStage
@@ -290,7 +278,7 @@ private fun StudioZeroStateHero(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = PurrMoIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp),
@@ -340,7 +328,7 @@ private fun StudioZeroStateHero(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.VideoLibrary,
+                                imageVector = PurrMoIcons.VideoLibrary,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -375,7 +363,7 @@ private fun StudioZeroStateHero(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.Pets,
+                                imageVector = PurrMoIcons.Pets,
                                 contentDescription = null,
                                 modifier = Modifier.size(19.dp),
                             )
@@ -396,13 +384,13 @@ private fun StudioZeroStateHero(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TechFeaturePillCard(
-                icon = Icons.Rounded.SlowMotionVideo,
+                icon = PurrMoIcons.SlowMotionVideo,
                 title = "Up to 8× Slower",
                 subtitle = "7 GPU-warped frames per beat",
                 modifier = Modifier.weight(1f),
             )
             TechFeaturePillCard(
-                icon = Icons.Rounded.Tune,
+                icon = PurrMoIcons.Tune,
                 title = "Optical Flow",
                 subtitle = "Bidirectional RG32F shader",
                 modifier = Modifier.weight(1f),
@@ -513,15 +501,15 @@ private fun RecentClipCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
                 if (clip.thumbnailPath.isNotBlank()) {
-                    AsyncImage(
-                        model = File(clip.thumbnailPath),
+                    LocalThumbnailImage(
+                        filePath = clip.thumbnailPath,
                         contentDescription = clip.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.MovieCreation,
+                        imageVector = PurrMoIcons.MovieCreation,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -631,7 +619,7 @@ private fun StudioEditorContent(
                 modifier = Modifier.testTag("change_video_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SwapHoriz,
+                    imageVector = PurrMoIcons.SwapHoriz,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
@@ -751,7 +739,7 @@ private fun StudioEditorContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = PurrMoIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -784,7 +772,7 @@ private fun StudioEditorContent(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.HighQuality,
+                                        imageVector = PurrMoIcons.HighQuality,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp),
@@ -816,7 +804,7 @@ private fun StudioEditorContent(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Speed,
+                                            imageVector = PurrMoIcons.Speed,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(15.dp),
@@ -848,7 +836,7 @@ private fun StudioEditorContent(
                                     imageVector = if (completedClip.savedToGallery) {
                                         Icons.Rounded.CheckCircle
                                     } else {
-                                        Icons.Rounded.SaveAlt
+                                        PurrMoIcons.SaveAlt
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
@@ -1062,7 +1050,7 @@ private fun StudioEditorContent(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.HighQuality,
+                                    imageVector = PurrMoIcons.HighQuality,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp),
@@ -1149,7 +1137,7 @@ private fun StudioEditorContent(
                             onClick = { onSetMuteAudio(true) },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                                    imageVector = PurrMoIcons.VolumeOff,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1167,7 +1155,7 @@ private fun StudioEditorContent(
                             onClick = { onSetMuteAudio(false) },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    imageVector = PurrMoIcons.VolumeUp,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1206,9 +1194,9 @@ private fun StudioEditorContent(
         ) {
             Icon(
                 imageVector = if (isQueueActive) {
-                    Icons.AutoMirrored.Rounded.PlaylistAdd
+                    PurrMoIcons.PlaylistAdd
                 } else {
-                    Icons.Rounded.AutoAwesome
+                    PurrMoIcons.AutoAwesome
                 },
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),

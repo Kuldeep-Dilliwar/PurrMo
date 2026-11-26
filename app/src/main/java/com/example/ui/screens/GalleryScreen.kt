@@ -27,12 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,11 +64,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.MediaExportHelper
 import com.example.engine.SpeedPreset
+import com.example.ui.components.LocalThumbnailImage
+import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.VideoPlayerStage
 import com.example.ui.components.formatDurationMs
 import java.io.File
@@ -300,15 +298,15 @@ private fun GalleryClipCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
                 if (clip.thumbnailPath.isNotBlank()) {
-                    AsyncImage(
-                        model = File(clip.thumbnailPath),
+                    LocalThumbnailImage(
+                        filePath = clip.thumbnailPath,
                         contentDescription = clip.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.MovieCreation,
+                        imageVector = PurrMoIcons.MovieCreation,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -427,7 +425,7 @@ private fun GalleryClipCard(
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_save_gallery)) },
-                            leadingIcon = { Icon(Icons.Rounded.SaveAlt, contentDescription = null) },
+                            leadingIcon = { Icon(PurrMoIcons.SaveAlt, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
                                 onSaveToGallery()
@@ -453,7 +451,7 @@ private fun GalleryClipCard(
                             text = { Text(stringResource(R.string.action_delete)) },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.DeleteOutline,
+                                    PurrMoIcons.DeleteOutline,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
                                 )
@@ -549,7 +547,7 @@ private fun ClipDetailPlayerDialog(
                             .testTag("detail_save_gallery_button"),
                     ) {
                         Icon(
-                            imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else Icons.Rounded.SaveAlt,
+                            imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else PurrMoIcons.SaveAlt,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
@@ -596,7 +594,7 @@ private fun ClipDetailPlayerDialog(
                         modifier = Modifier.testTag("detail_delete_button"),
                     ) {
                         Icon(
-                            Icons.Rounded.DeleteOutline,
+                            PurrMoIcons.DeleteOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(16.dp),

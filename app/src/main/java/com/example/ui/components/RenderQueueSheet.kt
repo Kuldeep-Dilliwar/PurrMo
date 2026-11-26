@@ -21,14 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MovieCreation
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,13 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.service.BatteryOptimizationHelper
 import com.example.service.QueuedRenderJob
 import com.example.service.RenderQueueSnapshot
-import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -140,7 +134,7 @@ fun RenderQueueSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Pets,
+                                imageVector = PurrMoIcons.Pets,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
@@ -198,7 +192,7 @@ fun RenderQueueSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                imageVector = PurrMoIcons.BatteryChargingFull,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(20.dp),
@@ -400,15 +394,15 @@ fun RenderQueueSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (clip.thumbnailPath.isNotBlank()) {
-                                        AsyncImage(
-                                            model = File(clip.thumbnailPath),
+                                        LocalThumbnailImage(
+                                            filePath = clip.thumbnailPath,
                                             contentDescription = clip.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.MovieCreation,
+                                            imageVector = PurrMoIcons.MovieCreation,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                         )
@@ -510,7 +504,7 @@ private fun QueuedJobRowCard(
                         modifier = Modifier.testTag("queue_bump_${job.jobId}"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.VerticalAlignTop,
+                            imageVector = PurrMoIcons.VerticalAlignTop,
                             contentDescription = stringResource(R.string.cd_queue_bump_next),
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -570,7 +564,7 @@ private fun JobThumbBox(job: QueuedRenderJob) {
             )
         } else {
             Icon(
-                imageVector = Icons.Rounded.MovieCreation,
+                imageVector = PurrMoIcons.MovieCreation,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),

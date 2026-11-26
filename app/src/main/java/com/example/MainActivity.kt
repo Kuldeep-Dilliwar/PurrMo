@@ -28,14 +28,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +70,7 @@ import com.example.engine.SharedVideoIntentParser
 import com.example.service.PurrMoNotifications
 import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.CatEarBrandMark
+import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderQueueSheet
 import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.screens.GalleryScreen
@@ -273,9 +266,9 @@ private fun PurrMoAppShell(
                         ) {
                             Icon(
                                 imageVector = if (uiState.darkThemeEnabled) {
-                                    Icons.Rounded.LightMode
+                                    PurrMoIcons.LightMode
                                 } else {
-                                    Icons.Rounded.DarkMode
+                                    PurrMoIcons.DarkMode
                                 },
                                 contentDescription = stringResource(R.string.cd_toggle_theme),
                                 tint = MaterialTheme.colorScheme.primary,
@@ -296,9 +289,9 @@ private fun PurrMoAppShell(
                             icon = {
                                 Icon(
                                     imageVector = if (activeTab == PurrMoDestination.STUDIO) {
-                                        Icons.Rounded.AutoAwesome
+                                        PurrMoIcons.AutoAwesome
                                     } else {
-                                        Icons.Outlined.AutoAwesome
+                                        PurrMoIcons.AutoAwesomeOutlined
                                     },
                                     contentDescription = stringResource(R.string.nav_studio),
                                 )
@@ -319,9 +312,9 @@ private fun PurrMoAppShell(
                                 ) {
                                     Icon(
                                         imageVector = if (activeTab == PurrMoDestination.MY_CLIPS) {
-                                            Icons.Rounded.VideoLibrary
+                                            PurrMoIcons.VideoLibrary
                                         } else {
-                                            Icons.Outlined.VideoLibrary
+                                            PurrMoIcons.VideoLibraryOutlined
                                         },
                                         contentDescription = stringResource(R.string.nav_my_clips),
                                     )
@@ -354,9 +347,9 @@ private fun PurrMoAppShell(
                                 icon = {
                                     Icon(
                                         imageVector = if (activeTab == PurrMoDestination.STUDIO) {
-                                            Icons.Rounded.AutoAwesome
+                                            PurrMoIcons.AutoAwesome
                                         } else {
-                                            Icons.Outlined.AutoAwesome
+                                            PurrMoIcons.AutoAwesomeOutlined
                                         },
                                         contentDescription = stringResource(R.string.nav_studio),
                                     )
@@ -377,9 +370,9 @@ private fun PurrMoAppShell(
                                     ) {
                                         Icon(
                                             imageVector = if (activeTab == PurrMoDestination.MY_CLIPS) {
-                                                Icons.Rounded.VideoLibrary
+                                                PurrMoIcons.VideoLibrary
                                             } else {
-                                                Icons.Outlined.VideoLibrary
+                                                PurrMoIcons.VideoLibraryOutlined
                                             },
                                             contentDescription = stringResource(R.string.nav_my_clips),
                                         )
@@ -435,7 +428,7 @@ private fun PurrMoAppShell(
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Pets,
+                                            imageVector = PurrMoIcons.Pets,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),

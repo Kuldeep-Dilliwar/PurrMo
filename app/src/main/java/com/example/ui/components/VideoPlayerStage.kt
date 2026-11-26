@@ -1,8 +1,13 @@
 package com.example.ui.components
 
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
+import android.os.Build
+import android.view.Surface
+import android.view.TextureView
 import android.view.ViewGroup
-import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,9 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,22 +52,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.example.R
 import kotlinx.coroutines.delay
 
 /**
- * Reusable Media3 ExoPlayer video stage supporting trimmed loop bounds, live preview speed,
- * instant tap-to-play/pause, and lifecycle-aware auto-pause on screen-off so hardware video
- * decoders are freed immediately for background slow-motion rendering.
+ * Zero-dependency native [MediaPlayer] + [TextureView] video stage supporting trimmed loop bounds,
+ * live slow-motion speed preview, dynamic aspect-ratio fitting, instant tap-to-play/pause, and
+ * lifecycle-aware auto-pause on screen-off so hardware video decoders are freed immediately for
+ * background slow-motion rendering.
  */
-@OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerStage(
     videoUri: Uri,
@@ -75,52 +74,176 @@ fun VideoPlayerStage(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var isPlaying by remember { mutableStateOf(true) }
-    var resumeAfterForeground by remember { mutableStateOf(false) }
-    var currentPosMs by remember { mutableLongStateOf(trimStartMs) }
-    var totalDurationMs by remember { mutableLongStateOf(0L) }
 
-    val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_ONE
-            playWhenReady = true
+    var isPlaying by remember { mutableStateOf(false) }
+    var isPrepared by remember(videoUri) { mutableStateOf(false) }
+    var resumeAfterForeground by remember { mutableStateOf(false) }
+    var currentPosMs by remember(videoUri) { mutableLongStateOf(trimStartMs) }
+    var totalDurationMs by remember(videoUri) { mutableLongStateOf(0L) }
+    var videoAspectRatio by remember(videoUri) { mutableFloatStateOf(4f / 3f) }
+
+    val currentTrimStart by rememberUpdatedState(trimStartMs)
+    val currentTrimEnd by rememberUpdatedState(trimEndMs)
+    val currentSpeed by rememberUpdatedState(playbackSpeed)
+    val currentMute by rememberUpdatedState(muteAudio)
+
+    val playerHolder = remember { MediaPlayerHolder() }
+
+    fun applyPlaybackSpeedAndVolume(mp: MediaPlayer) {
+        val vol = if (currentMute) 0f else 1f
+        runCatching { mp.setVolume(vol, vol) }
+
+        val targetSpeed = currentSpeed.coerceIn(0.125f, 2.0f)
+        val candidates = if (targetSpeed < 0.25f) {
+            floatArrayOf(targetSpeed, 0.25f, 0.5f, 1.0f)
+        } else if (targetSpeed < 0.5f) {
+            floatArrayOf(targetSpeed, 0.5f, 1.0f)
+        } else {
+            floatArrayOf(targetSpeed, 1.0f)
+        }
+        for (speed in candidates) {
+            val applied = runCatching {
+                val params = try {
+                    mp.playbackParams
+                } catch (_: Throwable) {
+                    PlaybackParams()
+                }
+                params.speed = speed
+                mp.playbackParams = params
+                true
+            }.getOrDefault(false)
+            if (applied) break
         }
     }
 
-    LaunchedEffect(videoUri, trimStartMs, trimEndMs) {
-        val builder = MediaItem.Builder().setUri(videoUri)
-        if (trimStartMs > 0L || trimEndMs < Long.MAX_VALUE) {
-            val clipConfig = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(trimStartMs.coerceAtLeast(0L))
-                .apply {
-                    if (trimEndMs < Long.MAX_VALUE && trimEndMs > trimStartMs + 200L) {
-                        setEndPositionMs(trimEndMs)
+    fun seekSafely(mp: MediaPlayer, positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(clamped, MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(clamped.toInt())
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val mp = playerHolder.player ?: return
+        if (!isPrepared) return
+        runCatching {
+            if (mp.isPlaying) {
+                mp.pause()
+                isPlaying = false
+            } else {
+                mp.start()
+                applyPlaybackSpeedAndVolume(mp)
+                isPlaying = true
+            }
+        }
+    }
+
+    // Prepare a fresh MediaPlayer whenever the source URI changes
+    DisposableEffect(videoUri, context) {
+        isPrepared = false
+        isPlaying = false
+        val mp = MediaPlayer()
+        playerHolder.player = mp
+
+        runCatching {
+            mp.setDataSource(context, videoUri)
+            playerHolder.surface?.let { surface ->
+                if (surface.isValid) mp.setSurface(surface)
+            }
+            mp.setOnVideoSizeChangedListener { _, width, height ->
+                if (width > 0 && height > 0) {
+                    val ratio = width.toFloat() / height.toFloat()
+                    if (ratio.isFinite() && ratio in 0.2f..5.0f) {
+                        videoAspectRatio = ratio
                     }
                 }
-                .build()
-            builder.setClippingConfiguration(clipConfig)
+            }
+            mp.setOnPreparedListener { preparedPlayer ->
+                isPrepared = true
+                val dur = runCatching { preparedPlayer.duration.toLong() }.getOrDefault(0L)
+                if (dur > 0L) totalDurationMs = dur
+                val startTarget = currentTrimStart.coerceAtLeast(0L)
+                if (startTarget > 0L) {
+                    seekSafely(preparedPlayer, startTarget)
+                }
+                preparedPlayer.isLooping = currentTrimEnd == Long.MAX_VALUE && startTarget == 0L
+                applyPlaybackSpeedAndVolume(preparedPlayer)
+                runCatching {
+                    preparedPlayer.start()
+                    isPlaying = true
+                }
+            }
+            mp.setOnCompletionListener { completedPlayer ->
+                if (!isPrepared) return@setOnCompletionListener
+                seekSafely(completedPlayer, currentTrimStart)
+                runCatching {
+                    completedPlayer.start()
+                    isPlaying = true
+                }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                isPlaying = false
+                true
+            }
+            mp.prepareAsync()
         }
-        exoPlayer.setMediaItem(builder.build())
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-        isPlaying = true
+
+        onDispose {
+            isPrepared = false
+            isPlaying = false
+            if (playerHolder.player === mp) {
+                playerHolder.player = null
+            }
+            runCatching { mp.setSurface(null) }
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
     }
 
-    LaunchedEffect(playbackSpeed, muteAudio) {
-        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.125f, 2f))
-        exoPlayer.volume = if (muteAudio) 0f else 1f
+    // React to speed or audio mute changes immediately
+    LaunchedEffect(playbackSpeed, muteAudio, isPrepared) {
+        val mp = playerHolder.player ?: return@LaunchedEffect
+        if (isPrepared) {
+            applyPlaybackSpeedAndVolume(mp)
+        }
     }
 
-    DisposableEffect(lifecycleOwner, exoPlayer) {
+    // React to trim range updates cleanly
+    LaunchedEffect(trimStartMs, trimEndMs, isPrepared) {
+        val mp = playerHolder.player ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        mp.isLooping = trimEndMs == Long.MAX_VALUE && trimStartMs <= 0L
+        val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+        if (pos < trimStartMs || (trimEndMs < Long.MAX_VALUE && pos >= trimEndMs)) {
+            seekSafely(mp, trimStartMs)
+            currentPosMs = trimStartMs
+        }
+    }
+
+    // Lifecycle-aware auto-pause on screen-off / background so hardware decoders are freed
+    DisposableEffect(lifecycleOwner) {
         val lifecycleObserver = LifecycleEventObserver { _, event ->
+            val mp = playerHolder.player ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    resumeAfterForeground = exoPlayer.playWhenReady && exoPlayer.isPlaying
-                    exoPlayer.pause()
+                    val wasPlaying = isPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                    resumeAfterForeground = wasPlaying
+                    if (wasPlaying) {
+                        runCatching { mp.pause() }
+                        isPlaying = false
+                    }
                 }
                 Lifecycle.Event.ON_START -> {
-                    if (resumeAfterForeground) {
-                        exoPlayer.play()
+                    if (resumeAfterForeground && isPrepared) {
+                        runCatching {
+                            mp.start()
+                            applyPlaybackSpeedAndVolume(mp)
+                            isPlaying = true
+                        }
                         resumeAfterForeground = false
                     }
                 }
@@ -133,63 +256,93 @@ fun VideoPlayerStage(
         }
     }
 
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+    // Live timecode polling + tight trim-end loop enforcement
+    LaunchedEffect(videoUri, isPrepared) {
+        while (true) {
+            val mp = playerHolder.player
+            if (mp != null && isPrepared) {
+                val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(currentPosMs)
+                val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                if (playing != isPlaying) isPlaying = playing
+
+                val effectiveEnd = currentTrimEnd
+                val effectiveStart = currentTrimStart.coerceAtLeast(0L)
+                if (effectiveEnd < Long.MAX_VALUE && pos >= effectiveEnd - 40L && playing) {
+                    seekSafely(mp, effectiveStart)
+                    currentPosMs = effectiveStart
+                } else {
+                    currentPosMs = (pos - effectiveStart).coerceAtLeast(0L)
+                }
             }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            delay(80L)
         }
     }
 
-    LaunchedEffect(exoPlayer, videoUri) {
-        while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration
-            if (dur > 0L) totalDurationMs = dur
-            delay(120L)
+    val displayedTotalMs = remember(totalDurationMs, trimStartMs, trimEndMs) {
+        if (trimEndMs < Long.MAX_VALUE && trimEndMs > trimStartMs) {
+            (trimEndMs - trimStartMs).coerceAtLeast(0L)
+        } else {
+            (totalDurationMs - trimStartMs).coerceAtLeast(0L)
         }
     }
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 240.dp, max = 380.dp)
             .aspectRatio(4f / 3f, matchHeightConstraintsFirst = false)
             .clip(RoundedCornerShape(26.dp))
             .background(Color(0xFF1F1218))
-            .clickable {
-                if (exoPlayer.isPlaying) {
-                    exoPlayer.pause()
-                } else {
-                    exoPlayer.play()
-                }
-            }
+            .clickable { togglePlayPause() }
             .testTag("video_player_stage"),
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                }
-            },
-            update = { view ->
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
-                }
-            },
+        // Fit-inside TextureView that naturally honors Compose's rounded clip shape
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize(),
-        )
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(
+                                surfaceTexture: SurfaceTexture,
+                                width: Int,
+                                height: Int,
+                            ) {
+                                playerHolder.attachSurfaceTexture(surfaceTexture)
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(
+                                surfaceTexture: SurfaceTexture,
+                                width: Int,
+                                height: Int,
+                            ) = Unit
+
+                            override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                                playerHolder.releaseSurface()
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                        }
+                    }
+                },
+                onRelease = { view ->
+                    view.surfaceTextureListener = null
+                    playerHolder.releaseSurface()
+                },
+                modifier = Modifier.aspectRatio(
+                    ratio = videoAspectRatio,
+                    matchHeightConstraintsFirst = videoAspectRatio < 4f / 3f,
+                ),
+            )
+        }
 
         // Top metadata badges
         Row(
@@ -227,7 +380,7 @@ fun VideoPlayerStage(
 
         // Center tactile play/pause indicator
         AnimatedVisibility(
-            visible = !isPlaying,
+            visible = isPrepared && !isPlaying,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center),
@@ -262,7 +415,7 @@ fun VideoPlayerStage(
                 shape = CircleShape,
                 color = Color(0xAA26141D),
             ) {
-                val durText = if (totalDurationMs > 0L) formatDurationMs(totalDurationMs) else "--"
+                val durText = if (displayedTotalMs > 0L) formatDurationMs(displayedTotalMs) else "--"
                 Text(
                     text = "${formatDurationMs(currentPosMs)} / $durText",
                     style = MaterialTheme.typography.labelSmall,
@@ -272,9 +425,7 @@ fun VideoPlayerStage(
             }
 
             Surface(
-                onClick = {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                },
+                onClick = { togglePlayPause() },
                 shape = CircleShape,
                 color = Color(0xCC26141D),
                 modifier = Modifier
@@ -283,7 +434,7 @@ fun VideoPlayerStage(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        imageVector = if (isPlaying) PurrMoIcons.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.cd_play_pause),
                         tint = Color(0xFFFFEEF4),
                         modifier = Modifier.size(22.dp),
@@ -291,5 +442,23 @@ fun VideoPlayerStage(
                 }
             }
         }
+    }
+}
+
+private class MediaPlayerHolder {
+    var player: MediaPlayer? = null
+    var surface: Surface? = null
+
+    fun attachSurfaceTexture(surfaceTexture: SurfaceTexture) {
+        releaseSurface()
+        val newSurface = Surface(surfaceTexture)
+        surface = newSurface
+        runCatching { player?.setSurface(newSurface) }
+    }
+
+    fun releaseSurface() {
+        runCatching { player?.setSurface(null) }
+        runCatching { surface?.release() }
+        surface = null
     }
 }

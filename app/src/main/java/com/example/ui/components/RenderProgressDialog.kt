@@ -17,9 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -157,7 +154,7 @@ fun RenderProgressDialog(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
+                                imageVector = PurrMoIcons.NotificationsActive,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp),
@@ -175,7 +172,7 @@ fun RenderProgressDialog(
                                 modifier = Modifier.align(Alignment.End),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.BatteryChargingFull,
+                                    imageVector = PurrMoIcons.BatteryChargingFull,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
