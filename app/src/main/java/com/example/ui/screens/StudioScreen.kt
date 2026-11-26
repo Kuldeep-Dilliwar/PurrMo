@@ -568,7 +568,6 @@ private fun StudioEditorContent(
     val video = uiState.sourceVideo ?: return
     val completedState = uiState.renderState as? RenderState.Completed
     val completedClip = completedState?.clip
-    val isShowingPurrMo = completedClip != null && uiState.previewMode == PreviewMode.PURRMO
 
     Column(
         modifier = Modifier
@@ -692,8 +691,8 @@ private fun StudioEditorContent(
             }
         }
 
-        // Real Media3 Video Stage
-        if (isShowingPurrMo && completedClip != null) {
+        // Native MediaPlayer Video Stage
+        if (completedClip != null && uiState.previewMode == PreviewMode.PURRMO) {
             VideoPlayerStage(
                 videoUri = Uri.fromFile(File(completedClip.filePath)),
                 badgeLabel = "PurrMo ${SpeedPreset.fromFactor(completedClip.speedFactor).label} · GLES 3.0",
@@ -715,11 +714,12 @@ private fun StudioEditorContent(
 
         // Celebratory Result Action Card after rendering completes
         AnimatedVisibility(
-            visible = completedClip != null,
+            visible = completedState != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
-            if (completedClip != null) {
+            if (completedState != null) {
+                val resultClip = completedState.clip
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
@@ -750,7 +750,7 @@ private fun StudioEditorContent(
                             )
                         }
                         Text(
-                            text = "${formatDurationMs(completedClip.originalDurationMs)} → ${formatDurationMs(completedClip.outputDurationMs)} · Saved in My Clips",
+                            text = "${formatDurationMs(resultClip.originalDurationMs)} → ${formatDurationMs(resultClip.outputDurationMs)} · Saved in My Clips",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         )
@@ -778,14 +778,14 @@ private fun StudioEditorContent(
                                         modifier = Modifier.size(15.dp),
                                     )
                                     Text(
-                                        text = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
+                                        text = "${resultClip.width}×${resultClip.height} · ${resultClip.fps}fps",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                     )
                                 }
                             }
-                            if (completedState != null && completedState.averageRenderFps >= 0.1f) {
+                            if (completedState.averageRenderFps >= 0.1f) {
                                 val fpsLabel = String.format(Locale.US, "%.1f", completedState.averageRenderFps)
                                 val elapsedSecLabel = String.format(
                                     Locale.US,
@@ -824,8 +824,8 @@ private fun StudioEditorContent(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Button(
-                                onClick = { onSaveToGallery(completedClip) },
-                                enabled = !completedClip.savedToGallery,
+                                onClick = { onSaveToGallery(resultClip) },
+                                enabled = !resultClip.savedToGallery,
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
                                     .weight(1f)
@@ -833,7 +833,7 @@ private fun StudioEditorContent(
                                     .testTag("result_save_gallery_button"),
                             ) {
                                 Icon(
-                                    imageVector = if (completedClip.savedToGallery) {
+                                    imageVector = if (resultClip.savedToGallery) {
                                         Icons.Rounded.CheckCircle
                                     } else {
                                         PurrMoIcons.SaveAlt
@@ -844,7 +844,7 @@ private fun StudioEditorContent(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(
-                                        if (completedClip.savedToGallery) {
+                                        if (resultClip.savedToGallery) {
                                             R.string.action_saved_gallery
                                         } else {
                                             R.string.action_save_gallery
@@ -855,7 +855,7 @@ private fun StudioEditorContent(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { onShareClip(completedClip) },
+                                onClick = { onShareClip(resultClip) },
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
                                     .height(48.dp)

@@ -96,7 +96,6 @@ jobs:
           --tests "com.example.OutputResolutionHelperTest"
           --tests "com.example.RenderQueueOperationsTest"
           --tests "com.example.SharedVideoIntentParserTest"
-          --tests "com.example.ExampleUnitTest"
 
       - name: Build installable Debug APK
         run: gradle :app:assembleDebug

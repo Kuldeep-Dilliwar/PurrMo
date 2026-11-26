@@ -408,7 +408,9 @@ class EglWarpingRenderer(
                     GLES30.GL_RG, GLES30.GL_FLOAT, buf,
                 )
             } else {
-                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+                while (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+                    // Drain any prior GL errors before probing GL_RG32F support
+                }
                 GLES30.glTexImage2D(
                     GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RG32F,
                     flowField.width, flowField.height, 0,
