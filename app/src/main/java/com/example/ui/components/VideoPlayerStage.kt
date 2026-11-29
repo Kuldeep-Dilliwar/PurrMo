@@ -89,11 +89,25 @@ fun VideoPlayerStage(
 
     val playerHolder = remember { MediaPlayerHolder() }
 
-    fun applyPlaybackSpeedAndVolume(mp: MediaPlayer) {
+    fun applyVolumeOnly(mp: MediaPlayer) {
+        if (!playerHolder.isPrepared || playerHolder.isReleased) return
         val vol = if (currentMute) 0f else 1f
         runCatching { mp.setVolume(vol, vol) }
+    }
+
+    /**
+     * Applies [PlaybackParams.setSpeed] ONLY while [MediaPlayer] is actively playing.
+     * Calling `setPlaybackParams` with a non-zero speed while Prepared or Paused implicitly
+     * starts Android's native NuPlayer and triggers `internal/external state mismatch corrected`.
+     */
+    fun applyPlaybackSpeedIfPlaying(mp: MediaPlayer) {
+        if (!playerHolder.isPrepared || playerHolder.isReleased) return
+        val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (!playingNow) return
 
         val targetSpeed = currentSpeed.coerceIn(0.125f, 2.0f)
+        if (kotlin.math.abs(playerHolder.appliedSpeed - targetSpeed) < 0.005f) return
+
         val candidates = if (targetSpeed < 0.25f) {
             floatArrayOf(targetSpeed, 0.25f, 0.5f, 1.0f)
         } else if (targetSpeed < 0.5f) {
@@ -110,6 +124,7 @@ fun VideoPlayerStage(
                 }
                 params.speed = speed
                 mp.playbackParams = params
+                playerHolder.appliedSpeed = speed
                 true
             }.getOrDefault(false)
             if (applied) break
@@ -117,6 +132,7 @@ fun VideoPlayerStage(
     }
 
     fun seekSafely(mp: MediaPlayer, positionMs: Long) {
+        if (!playerHolder.isPrepared || playerHolder.isReleased) return
         val clamped = positionMs.coerceAtLeast(0L)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -129,15 +145,16 @@ fun VideoPlayerStage(
 
     fun togglePlayPause() {
         val mp = playerHolder.player ?: return
-        if (!isPrepared) return
+        if (!playerHolder.isPrepared || playerHolder.isReleased) return
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
                 isPlaying = false
             } else {
+                applyVolumeOnly(mp)
                 mp.start()
-                applyPlaybackSpeedAndVolume(mp)
                 isPlaying = true
+                applyPlaybackSpeedIfPlaying(mp)
             }
         }
     }
@@ -147,14 +164,15 @@ fun VideoPlayerStage(
         isPrepared = false
         isPlaying = false
         val mp = MediaPlayer()
-        playerHolder.player = mp
+        playerHolder.attachPlayer(mp)
 
         runCatching {
             mp.setDataSource(context, videoUri)
             playerHolder.surface?.let { surface ->
                 if (surface.isValid) mp.setSurface(surface)
             }
-            mp.setOnVideoSizeChangedListener { _, width, height ->
+            mp.setOnVideoSizeChangedListener { sizePlayer, width, height ->
+                if (playerHolder.player !== sizePlayer || playerHolder.isReleased) return@setOnVideoSizeChangedListener
                 if (width > 0 && height > 0) {
                     val ratio = width.toFloat() / height.toFloat()
                     if (ratio.isFinite() && ratio in 0.2f..5.0f) {
@@ -163,6 +181,9 @@ fun VideoPlayerStage(
                 }
             }
             mp.setOnPreparedListener { preparedPlayer ->
+                if (playerHolder.player !== preparedPlayer || playerHolder.isReleased) return@setOnPreparedListener
+                playerHolder.isPrepared = true
+                playerHolder.appliedSpeed = 1.0f
                 isPrepared = true
                 val dur = runCatching { preparedPlayer.duration.toLong() }.getOrDefault(0L)
                 if (dur > 0L) totalDurationMs = dur
@@ -170,23 +191,39 @@ fun VideoPlayerStage(
                 if (startTarget > 0L) {
                     seekSafely(preparedPlayer, startTarget)
                 }
-                preparedPlayer.isLooping = currentTrimEnd == Long.MAX_VALUE && startTarget == 0L
-                applyPlaybackSpeedAndVolume(preparedPlayer)
                 runCatching {
-                    preparedPlayer.start()
-                    isPlaying = true
+                    preparedPlayer.isLooping = currentTrimEnd == Long.MAX_VALUE && startTarget == 0L
+                }
+                applyVolumeOnly(preparedPlayer)
+                val isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                if (isForeground) {
+                    runCatching {
+                        preparedPlayer.start()
+                        isPlaying = true
+                        applyPlaybackSpeedIfPlaying(preparedPlayer)
+                    }
+                } else {
+                    resumeAfterForeground = true
+                    isPlaying = false
                 }
             }
             mp.setOnCompletionListener { completedPlayer ->
-                if (!isPrepared) return@setOnCompletionListener
+                if (playerHolder.player !== completedPlayer || !playerHolder.isPrepared || playerHolder.isReleased) {
+                    return@setOnCompletionListener
+                }
                 seekSafely(completedPlayer, currentTrimStart)
                 runCatching {
                     completedPlayer.start()
                     isPlaying = true
+                    applyPlaybackSpeedIfPlaying(completedPlayer)
                 }
             }
-            mp.setOnErrorListener { _, _, _ ->
-                isPlaying = false
+            mp.setOnErrorListener { errorPlayer, _, _ ->
+                if (playerHolder.player === errorPlayer) {
+                    playerHolder.isPrepared = false
+                    isPrepared = false
+                    isPlaying = false
+                }
                 true
             }
             mp.prepareAsync()
@@ -195,28 +232,24 @@ fun VideoPlayerStage(
         onDispose {
             isPrepared = false
             isPlaying = false
-            if (playerHolder.player === mp) {
-                playerHolder.player = null
-            }
-            runCatching { mp.setSurface(null) }
-            runCatching { if (mp.isPlaying) mp.stop() }
-            runCatching { mp.release() }
+            playerHolder.detachAndReleasePlayer(mp)
         }
     }
 
-    // React to speed or audio mute changes immediately
+    // React to speed or audio mute changes immediately without waking a paused player
     LaunchedEffect(playbackSpeed, muteAudio, isPrepared) {
         val mp = playerHolder.player ?: return@LaunchedEffect
-        if (isPrepared) {
-            applyPlaybackSpeedAndVolume(mp)
+        if (isPrepared && playerHolder.isPrepared && !playerHolder.isReleased) {
+            applyVolumeOnly(mp)
+            applyPlaybackSpeedIfPlaying(mp)
         }
     }
 
     // React to trim range updates cleanly
     LaunchedEffect(trimStartMs, trimEndMs, isPrepared) {
         val mp = playerHolder.player ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
-        mp.isLooping = trimEndMs == Long.MAX_VALUE && trimStartMs <= 0L
+        if (!isPrepared || !playerHolder.isPrepared || playerHolder.isReleased) return@LaunchedEffect
+        runCatching { mp.isLooping = trimEndMs == Long.MAX_VALUE && trimStartMs <= 0L }
         val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
         if (pos < trimStartMs || (trimEndMs < Long.MAX_VALUE && pos >= trimEndMs)) {
             seekSafely(mp, trimStartMs)
@@ -228,9 +261,10 @@ fun VideoPlayerStage(
     DisposableEffect(lifecycleOwner) {
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             val mp = playerHolder.player ?: return@LifecycleEventObserver
+            if (!playerHolder.isPrepared || playerHolder.isReleased) return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    val wasPlaying = isPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                    val wasPlaying = runCatching { mp.isPlaying }.getOrDefault(false)
                     resumeAfterForeground = wasPlaying
                     if (wasPlaying) {
                         runCatching { mp.pause() }
@@ -238,11 +272,12 @@ fun VideoPlayerStage(
                     }
                 }
                 Lifecycle.Event.ON_START -> {
-                    if (resumeAfterForeground && isPrepared) {
+                    if (resumeAfterForeground) {
                         runCatching {
+                            applyVolumeOnly(mp)
                             mp.start()
-                            applyPlaybackSpeedAndVolume(mp)
                             isPlaying = true
+                            applyPlaybackSpeedIfPlaying(mp)
                         }
                         resumeAfterForeground = false
                     }
@@ -260,7 +295,7 @@ fun VideoPlayerStage(
     LaunchedEffect(videoUri, isPrepared) {
         while (true) {
             val mp = playerHolder.player
-            if (mp != null && isPrepared) {
+            if (mp != null && isPrepared && playerHolder.isPrepared && !playerHolder.isReleased) {
                 val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(currentPosMs)
                 val playing = runCatching { mp.isPlaying }.getOrDefault(false)
                 if (playing != isPlaying) isPlaying = playing
@@ -448,16 +483,46 @@ fun VideoPlayerStage(
 private class MediaPlayerHolder {
     var player: MediaPlayer? = null
     var surface: Surface? = null
+    var isPrepared: Boolean = false
+    var isReleased: Boolean = false
+    var appliedSpeed: Float = 1.0f
+
+    fun attachPlayer(newPlayer: MediaPlayer) {
+        player = newPlayer
+        isPrepared = false
+        isReleased = false
+        appliedSpeed = 1.0f
+    }
+
+    fun detachAndReleasePlayer(target: MediaPlayer) {
+        if (player === target) {
+            player = null
+            isPrepared = false
+            isReleased = true
+        }
+        runCatching { target.setOnPreparedListener(null) }
+        runCatching { target.setOnCompletionListener(null) }
+        runCatching { target.setOnErrorListener(null) }
+        runCatching { target.setOnVideoSizeChangedListener(null) }
+        runCatching { target.setSurface(null) }
+        runCatching { target.release() }
+    }
 
     fun attachSurfaceTexture(surfaceTexture: SurfaceTexture) {
         releaseSurface()
         val newSurface = Surface(surfaceTexture)
         surface = newSurface
-        runCatching { player?.setSurface(newSurface) }
+        val mp = player
+        if (mp != null && !isReleased) {
+            runCatching { mp.setSurface(newSurface) }
+        }
     }
 
     fun releaseSurface() {
-        runCatching { player?.setSurface(null) }
+        val mp = player
+        if (mp != null && !isReleased) {
+            runCatching { mp.setSurface(null) }
+        }
         runCatching { surface?.release() }
         surface = null
     }

@@ -14,6 +14,7 @@ import com.example.engine.RenderProgress
 import com.example.engine.SampleCatClipGenerator
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
+import com.example.engine.TargetFpsPreset
 import com.example.engine.VideoMetadata
 import com.example.service.RenderJobRequest
 import com.example.service.RenderQueueSnapshot
@@ -50,6 +51,7 @@ data class StudioUiState(
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
     val speedPreset: SpeedPreset = SpeedPreset.QUARTER,
+    val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
     val smoothnessPreset: SmoothnessPreset = SmoothnessPreset.BALANCED,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val muteAudio: Boolean = true,
@@ -64,6 +66,9 @@ data class StudioUiState(
 
     val projectedOutputDurationMs: Long
         get() = (trimmedDurationMs / speedPreset.factor).toLong()
+
+    val resolvedTargetFps: Int
+        get() = targetFpsPreset.resolveTargetFps(sourceFps = sourceVideo?.fps ?: 30)
 }
 
 class PurrMoViewModel(
@@ -210,7 +215,40 @@ class PurrMoViewModel(
 
     fun selectSpeedPreset(preset: SpeedPreset) {
         RenderServiceController.resetIfNotRendering()
-        _uiState.update { it.copy(speedPreset = preset) }
+        _uiState.update { current ->
+            val srcFps = current.sourceVideo?.fps ?: 30
+            val nextFps = if (preset.isFpsBoostOnly && current.targetFpsPreset == TargetFpsPreset.MATCH_SOURCE) {
+                if (srcFps >= 60) TargetFpsPreset.FPS_120 else TargetFpsPreset.FPS_60
+            } else {
+                current.targetFpsPreset
+            }
+            val nextMute = if (preset.isFpsBoostOnly && current.sourceVideo?.hasAudio == true) {
+                false // Keep original untouched audio by default in 1x FPS Boost mode
+            } else {
+                current.muteAudio
+            }
+            current.copy(
+                speedPreset = preset,
+                targetFpsPreset = nextFps,
+                muteAudio = nextMute,
+            )
+        }
+    }
+
+    fun selectTargetFps(preset: TargetFpsPreset) {
+        RenderServiceController.resetIfNotRendering()
+        _uiState.update { current ->
+            val nextSpeed = if (preset == TargetFpsPreset.MATCH_SOURCE && current.speedPreset.isFpsBoostOnly) {
+                // Avoid a no-op 1x + Match combination by gently switching to 0.5x slow-mo
+                SpeedPreset.HALF
+            } else {
+                current.speedPreset
+            }
+            current.copy(
+                speedPreset = nextSpeed,
+                targetFpsPreset = preset,
+            )
+        }
     }
 
     fun selectSmoothnessPreset(preset: SmoothnessPreset) {
@@ -258,6 +296,7 @@ class PurrMoViewModel(
                 speedPreset = state.speedPreset,
                 smoothnessPreset = state.smoothnessPreset,
                 outputQuality = state.outputQuality,
+                targetFpsPreset = state.targetFpsPreset,
                 muteAudio = state.muteAudio || !source.hasAudio,
                 previewBitmap = source.filmstripThumbnails.firstOrNull(),
             ),

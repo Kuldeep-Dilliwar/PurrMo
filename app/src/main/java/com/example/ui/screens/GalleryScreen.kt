@@ -342,7 +342,7 @@ private fun GalleryClipCard(
                         .padding(8.dp),
                 ) {
                     Text(
-                        text = SpeedPreset.fromFactor(clip.speedFactor).label,
+                        text = SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -528,7 +528,7 @@ private fun ClipDetailPlayerDialog(
 
                 VideoPlayerStage(
                     videoUri = Uri.fromFile(File(clip.filePath)),
-                    badgeLabel = "PurrMo ${SpeedPreset.fromFactor(clip.speedFactor).label}",
+                    badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
                     resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
                     playbackSpeed = 1.0f,
                 )

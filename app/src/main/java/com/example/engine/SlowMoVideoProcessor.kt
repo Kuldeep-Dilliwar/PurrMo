@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
@@ -49,6 +50,7 @@ object SlowMoVideoProcessor {
         speedPreset: SpeedPreset,
         smoothnessPreset: SmoothnessPreset,
         outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
+        targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
         muteAudio: Boolean,
         isCancelled: AtomicBoolean,
         onProgress: (RenderProgress) -> Unit,
@@ -72,6 +74,7 @@ object SlowMoVideoProcessor {
                 var muxer: MediaMuxer? = null
                 var renderer: EglWarpingRenderer? = null
                 var muxerStarted = false
+                var muxerSamplesWritten = 0
 
                 try {
                     extractor = MediaExtractor().apply { setDataSource(context, inputUri, null) }
@@ -91,11 +94,11 @@ object SlowMoVideoProcessor {
                     } else {
                         0
                     }
-                    val fps = if (inFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    val sourceFps = if (inFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
                         runCatching { inFormat.getInteger(MediaFormat.KEY_FRAME_RATE) }
                             .getOrElse {
                                 runCatching { inFormat.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrDefault(30)
-                            }.coerceIn(15, 60)
+                            }.coerceIn(15, 120)
                     } else {
                         30
                     }
@@ -107,7 +110,7 @@ object SlowMoVideoProcessor {
                     val useBt709 = detectUseBt709(inFormat, rawWidth, rawHeight)
 
                     // Create H.264 encoder first so we can query real hardware VideoCapabilities
-                    // (exact alignment + max supported dimensions) before locking working size!
+                    // (exact alignment, max dimensions, and max supported FPS) before locking settings!
                     encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                     val (workWidth, workHeight, targetWidth, targetHeight) = resolveHardwareSafeDimensions(
                         encoder = encoder,
@@ -116,11 +119,27 @@ object SlowMoVideoProcessor {
                         rotation = rotation,
                         outputQuality = outputQuality,
                     )
+                    val outputFps = resolveHardwareSafeFps(
+                        encoder = encoder,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                        sourceFps = sourceFps,
+                        targetFpsPreset = targetFpsPreset,
+                    )
 
                     val trimDurationMs = (trimEndMs - trimStartMs).coerceAtLeast(300L)
-                    val estimatedSourceFrames = max(2, ((trimDurationMs / 1000.0) * fps).roundToInt())
-                    val numIntermediate = speedPreset.intermediateFrames
-                    val frameDurationUs = (1_000_000L / fps.toLong()).coerceAtLeast(16_666L)
+                    val estimatedSourceFrames = max(2, ((trimDurationMs / 1000.0) * sourceFps).roundToInt())
+                    val frameScheduler = FrameRateScheduler(
+                        speedFactor = speedPreset.factor,
+                        targetFps = outputFps,
+                    )
+                    val zeroFlowField = FlowField(width = 2, height = 2, data = FloatArray(8))
+                    val willIncludeAudio = !muteAudio && hasAudioTrack
+                    val progressTracker = RenderProgressTracker(
+                        trimStartMs = trimStartMs,
+                        trimEndMs = trimEndMs,
+                        includeAudioStage = willIncludeAudio,
+                    )
 
                     // Configure decoder for flexible YUV420 output + background transcoding priority
                     inFormat.setInteger(
@@ -139,7 +158,7 @@ object SlowMoVideoProcessor {
                     val bitRate = OutputResolutionHelper.resolveTargetBitRate(
                         width = targetWidth,
                         height = targetHeight,
-                        fps = fps,
+                        fps = outputFps,
                         preset = outputQuality,
                         sourceBitRate = sourceBitRate,
                     )
@@ -148,7 +167,7 @@ object SlowMoVideoProcessor {
                         targetWidth = targetWidth,
                         targetHeight = targetHeight,
                         bitRate = bitRate,
-                        fps = fps,
+                        fps = outputFps,
                         preferHighProfile = outputQuality != OutputQualityPreset.COMPACT,
                         useBt709 = useBt709,
                     )
@@ -165,13 +184,12 @@ object SlowMoVideoProcessor {
                         useBt709 = useBt709,
                     )
 
-                    muxer = MediaMuxer(targetFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                     var muxerTrackIdx = -1
                     val encInfo = MediaCodec.BufferInfo()
+                    val writeInfo = MediaCodec.BufferInfo()
 
                     fun drainEncoder(endOfStream: Boolean) {
                         val enc = encoder ?: return
-                        val mx = muxer ?: return
                         if (endOfStream) enc.signalEndOfInputStream()
                         while (true) {
                             val idx = enc.dequeueOutputBuffer(encInfo, if (endOfStream) 10_000L else 0L)
@@ -181,23 +199,34 @@ object SlowMoVideoProcessor {
                                 }
                                 idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                                     if (!muxerStarted) {
+                                        val mx = muxer ?: MediaMuxer(
+                                            targetFile.absolutePath,
+                                            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                                        ).also { muxer = it }
                                         muxerTrackIdx = mx.addTrack(enc.outputFormat)
                                         mx.start()
                                         muxerStarted = true
                                     }
                                 }
                                 idx >= 0 -> {
+                                    val isEosFlag = (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                                     val outBuf = enc.getOutputBuffer(idx)
-                                    if (outBuf != null && encInfo.size > 0 &&
+                                    val mx = muxer
+                                    if (outBuf != null && mx != null && encInfo.size > 0 &&
                                         (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 &&
                                         muxerStarted
                                     ) {
                                         outBuf.position(encInfo.offset)
                                         outBuf.limit(encInfo.offset + encInfo.size)
-                                        mx.writeSampleData(muxerTrackIdx, outBuf, encInfo)
+                                        // Strip EOS flag before writeSampleData so MPEG4Writer doesn't
+                                        // prematurely stop the track before muxer.stop() is called.
+                                        val cleanFlags = encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                                        writeInfo.set(encInfo.offset, encInfo.size, encInfo.presentationTimeUs, cleanFlags)
+                                        mx.writeSampleData(muxerTrackIdx, outBuf, writeInfo)
+                                        muxerSamplesWritten++
                                     }
                                     enc.releaseOutputBuffer(idx, false)
-                                    if ((encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                                    if (isEosFlag) break
                                 }
                             }
                         }
@@ -232,13 +261,23 @@ object SlowMoVideoProcessor {
                     var decodeDone = false
                     val decInfo = MediaCodec.BufferInfo()
 
+                    val modeBadge = if (speedPreset.isFpsBoostOnly) {
+                        "${outputFps}fps Boost"
+                    } else if (outputFps != sourceFps) {
+                        "${speedPreset.label} · ${outputFps}fps"
+                    } else {
+                        speedPreset.label
+                    }
+
                     onProgress(
                         RenderProgress(
-                            fraction = 0.02f,
+                            fraction = 0f,
                             currentSourceFrame = 0,
                             estimatedSourceFrames = estimatedSourceFrames,
                             generatedOutputFrames = 0,
-                            stageLabel = "Warming up ${targetWidth}×${targetHeight} GLES 3.0 turbo engine…",
+                            stageLabel = "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps GLES 3.0 engine…",
+                            elapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(0L),
+                            estimatedRemainingMs = null,
                         ),
                     )
 
@@ -283,12 +322,13 @@ object SlowMoVideoProcessor {
                                     }
 
                                     if (!hasPrevFrame) {
+                                        val firstFrame = frameScheduler.onFirstSourceFrame(ptsUs)
                                         renderer.uploadFirstFrame(
                                             yBuf = yuvExtractor.yDirectBuf,
                                             uBuf = yuvExtractor.uDirectBuf,
                                             vBuf = yuvExtractor.vDirectBuf,
                                         )
-                                        renderer.renderFrame(0f, outputFrameCount * frameDurationUs)
+                                        renderer.renderFrame(firstFrame.t, firstFrame.presentationTimeUs)
                                         outputFrameCount++
                                         drainEncoder(endOfStream = false)
 
@@ -300,15 +340,21 @@ object SlowMoVideoProcessor {
                                     } else {
                                         if (isCancelled.get()) throw RenderCancelledException()
 
-                                        // 1. Multi-core DIS dense optical flow reusing single FlowWorkspace
-                                        val flowField = DenseOpticalFlow.computeFlow(
-                                            prevGray = prevBaseGray,
-                                            currGray = currBaseGray,
-                                            frameWidth = workWidth,
-                                            frameHeight = workHeight,
-                                            preset = smoothnessPreset,
-                                            workspace = flowWorkspace,
-                                        )
+                                        val scheduledFrames = frameScheduler.onNextSourceFrame(ptsUs)
+
+                                        // 1. Only run multi-core DIS optical flow if this interval has interpolated frames
+                                        val flowField = if (FrameRateScheduler.requiresOpticalFlow(scheduledFrames)) {
+                                            DenseOpticalFlow.computeFlow(
+                                                prevGray = prevBaseGray,
+                                                currGray = currBaseGray,
+                                                frameWidth = workWidth,
+                                                frameHeight = workHeight,
+                                                preset = smoothnessPreset,
+                                                workspace = flowWorkspace,
+                                            )
+                                        } else {
+                                            zeroFlowField
+                                        }
 
                                         // 2. Ping-pong upload ONLY the 1 new YUV frame + flow ONCE outside loop
                                         renderer.advanceAndUploadNextFrame(
@@ -318,19 +364,13 @@ object SlowMoVideoProcessor {
                                             flowField = flowField,
                                         )
 
-                                        // 3. GPU-warp intermediate frames (t = i / (numIntermediate + 1))
-                                        for (i in 1..numIntermediate) {
+                                        // 3. GPU-warp every scheduled frame for this exact interval (Slow-Mo & FPS Boost!)
+                                        for (scheduled in scheduledFrames) {
                                             if (isCancelled.get()) throw RenderCancelledException()
-                                            val t = i.toFloat() / (numIntermediate + 1).toFloat()
-                                            renderer.renderFrame(t, outputFrameCount * frameDurationUs)
+                                            renderer.renderFrame(scheduled.t, scheduled.presentationTimeUs)
                                             outputFrameCount++
                                             drainEncoder(endOfStream = false)
                                         }
-
-                                        // 4. Emit anchor currFrame (t = 1.0)
-                                        renderer.renderFrame(1f, outputFrameCount * frameDurationUs)
-                                        outputFrameCount++
-                                        drainEncoder(endOfStream = false)
 
                                         // Swap base-grid grayscale buffers
                                         val tmpGray = prevBaseGray
@@ -341,17 +381,22 @@ object SlowMoVideoProcessor {
 
                                     val elapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
                                     val liveFps = (outputFrameCount * 1000f) / elapsedMs.toFloat()
-                                    val progressFrac = (sourceFramesProcessed.toFloat() / estimatedSourceFrames.toFloat())
-                                        .coerceIn(0.03f, 0.92f)
+                                    val tracked = progressTracker.onVideoFrame(
+                                        ptsUs = ptsUs,
+                                        sourceFramesProcessed = sourceFramesProcessed,
+                                        estimatedSourceFrames = estimatedSourceFrames,
+                                        elapsedMs = elapsedMs,
+                                    )
                                     onProgress(
                                         RenderProgress(
-                                            fraction = progressFrac,
+                                            fraction = tracked.fraction,
                                             currentSourceFrame = sourceFramesProcessed,
                                             estimatedSourceFrames = estimatedSourceFrames,
                                             generatedOutputFrames = outputFrameCount,
-                                            stageLabel = "${targetWidth}×${targetHeight} · Frame $outputFrameCount (${speedPreset.label})",
+                                            stageLabel = "${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
                                             currentFps = liveFps,
                                             elapsedMs = elapsedMs,
+                                            estimatedRemainingMs = tracked.estimatedRemainingMs,
                                         ),
                                     )
                                 }
@@ -375,35 +420,73 @@ object SlowMoVideoProcessor {
                     runCatching { encoder.stop() }; runCatching { encoder.release() }; encoder = null
                     runCatching { decoder.stop() }; runCatching { decoder.release() }; decoder = null
                     runCatching { extractor.release() }; extractor = null
-                    if (muxerStarted) runCatching { muxer.stop() }
-                    runCatching { muxer.release() }; muxer = null
+                    if (muxerStarted) {
+                        muxerStarted = false
+                        if (muxerSamplesWritten > 0) {
+                            runCatching { muxer?.stop() }
+                        }
+                    }
+                    runCatching { muxer?.release() }; muxer = null
 
-                    // Optional slow-motion audio track pass
-                    if (!muteAudio && hasAudioTrack && !isCancelled.get()) {
-                        val elapsedNow = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
-                        onProgress(
-                            RenderProgress(
-                                fraction = 0.95f,
-                                currentSourceFrame = sourceFramesProcessed,
-                                estimatedSourceFrames = estimatedSourceFrames,
-                                generatedOutputFrames = outputFrameCount,
-                                stageLabel = "Stretching slow-mo soundtrack…",
-                                currentFps = (outputFrameCount * 1000f) / elapsedNow.toFloat(),
-                                elapsedMs = elapsedNow,
-                            ),
-                        )
-                        val audioMerged = runCatching {
-                            SlowMoAudioMuxer.muxWithSlowMoAudio(
-                                context = context,
-                                originalUri = inputUri,
-                                videoOnlyFile = videoTempFile,
-                                finalOutputFile = outputFile,
-                                trimStartMs = trimStartMs,
-                                trimEndMs = trimEndMs,
-                                speedFactor = speedPreset.factor,
-                                isCancelled = isCancelled,
+                    // Optional audio track pass:
+                    // - 1× FPS Boost: bit-exact original audio passthrough (zero pitch/quality loss!)
+                    // - Slow-Mo: classic linear-interpolated slow-motion soundtrack stretch
+                    if (willIncludeAudio && !isCancelled.get()) {
+                        val emitAudioProgress: (Float, String) -> Unit = { audioRatio, label ->
+                            val elapsedNow = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
+                            val tracked = progressTracker.onAudioStage(audioRatio, elapsedNow)
+                            onProgress(
+                                RenderProgress(
+                                    fraction = tracked.fraction,
+                                    currentSourceFrame = sourceFramesProcessed,
+                                    estimatedSourceFrames = max(sourceFramesProcessed, estimatedSourceFrames),
+                                    generatedOutputFrames = outputFrameCount,
+                                    stageLabel = label,
+                                    currentFps = (outputFrameCount * 1000f) / elapsedNow.toFloat(),
+                                    elapsedMs = elapsedNow,
+                                    estimatedRemainingMs = tracked.estimatedRemainingMs,
+                                ),
                             )
-                        }.getOrDefault(false)
+                        }
+                        val audioMerged = if (speedPreset.isFpsBoostOnly) {
+                            emitAudioProgress(0f, "Keeping original soundtrack untouched…")
+                            runCatching {
+                                SlowMoAudioMuxer.muxWithOriginalAudioPassthrough(
+                                    context = context,
+                                    originalUri = inputUri,
+                                    videoOnlyFile = videoTempFile,
+                                    finalOutputFile = outputFile,
+                                    trimStartMs = trimStartMs,
+                                    trimEndMs = trimEndMs,
+                                    isCancelled = isCancelled,
+                                    onAudioProgress = { ratio ->
+                                        emitAudioProgress(ratio, "Syncing original audio & ${outputFps}fps video…")
+                                    },
+                                )
+                            }.getOrDefault(false)
+                        } else {
+                            emitAudioProgress(0f, "Stretching slow-mo soundtrack…")
+                            runCatching {
+                                SlowMoAudioMuxer.muxWithSlowMoAudio(
+                                    context = context,
+                                    originalUri = inputUri,
+                                    videoOnlyFile = videoTempFile,
+                                    finalOutputFile = outputFile,
+                                    trimStartMs = trimStartMs,
+                                    trimEndMs = trimEndMs,
+                                    speedFactor = speedPreset.factor,
+                                    isCancelled = isCancelled,
+                                    onAudioProgress = { ratio ->
+                                        val label = if (ratio < 0.75f) {
+                                            "Stretching slow-mo soundtrack…"
+                                        } else {
+                                            "Syncing soundtrack & video…"
+                                        }
+                                        emitAudioProgress(ratio, label)
+                                    },
+                                )
+                            }.getOrDefault(false)
+                        }
 
                         if (!audioMerged) {
                             videoTempFile.copyTo(outputFile, overwrite = true)
@@ -418,29 +501,51 @@ object SlowMoVideoProcessor {
                         throw RenderCancelledException()
                     }
 
-                    val thumbPath = MediaExportHelper.saveThumbnailForVideo(context, outputFile, thumbnailFile)
-                    val outputDurationMs = ((outputFrameCount.toLong() * 1000L) / fps.toLong()).coerceAtLeast(300L)
-                    val totalElapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
-                    val avgRenderFps = (outputFrameCount * 1000f) / totalElapsedMs.toFloat()
-
+                    val finalizeElapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
+                    val finalizeTracked = progressTracker.onFinalizing(finalizeElapsedMs)
                     onProgress(
                         RenderProgress(
-                            fraction = 1f,
+                            fraction = finalizeTracked.fraction,
                             currentSourceFrame = sourceFramesProcessed,
                             estimatedSourceFrames = max(sourceFramesProcessed, estimatedSourceFrames),
                             generatedOutputFrames = outputFrameCount,
-                            stageLabel = "Purr-fect! Finishing up…",
-                            currentFps = avgRenderFps,
-                            elapsedMs = totalElapsedMs,
+                            stageLabel = "Saving MP4 & preview thumbnail…",
+                            currentFps = (outputFrameCount * 1000f) / finalizeElapsedMs.toFloat(),
+                            elapsedMs = finalizeElapsedMs,
+                            estimatedRemainingMs = finalizeTracked.estimatedRemainingMs,
                         ),
                     )
+
+                    val thumbPath = MediaExportHelper.saveThumbnailForVideo(context, outputFile, thumbnailFile)
+                    val outputDurationMs = ((outputFrameCount.toLong() * 1000L) / outputFps.toLong()).coerceAtLeast(300L)
+                    val totalElapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
+                    val avgRenderFps = (outputFrameCount * 1000f) / totalElapsedMs.toFloat()
+
+                    val doneTracked = progressTracker.onCompleted()
+                    onProgress(
+                        RenderProgress(
+                            fraction = doneTracked.fraction,
+                            currentSourceFrame = sourceFramesProcessed,
+                            estimatedSourceFrames = max(sourceFramesProcessed, estimatedSourceFrames),
+                            generatedOutputFrames = outputFrameCount,
+                            stageLabel = "Purr-fect! Ready to watch ✨",
+                            currentFps = avgRenderFps,
+                            elapsedMs = totalElapsedMs,
+                            estimatedRemainingMs = doneTracked.estimatedRemainingMs,
+                        ),
+                    )
+
+                    // Brief visual completion beat so the animated paw visibly finishes gliding to 100%
+                    if (!isCancelled.get()) {
+                        delay(450L)
+                    }
 
                     RenderResult(
                         outputFilePath = outputFile.absolutePath,
                         thumbnailPath = thumbPath,
                         outputWidth = targetWidth,
                         outputHeight = targetHeight,
-                        fps = fps,
+                        fps = outputFps,
                         originalTrimDurationMs = trimDurationMs,
                         outputDurationMs = outputDurationMs,
                         totalOutputFrames = outputFrameCount,
@@ -458,7 +563,12 @@ object SlowMoVideoProcessor {
                     runCatching { decoder?.stop() }
                     runCatching { decoder?.release() }
                     runCatching { extractor?.release() }
-                    if (muxerStarted) runCatching { muxer?.stop() }
+                    if (muxerStarted) {
+                        muxerStarted = false
+                        if (muxerSamplesWritten > 0) {
+                            runCatching { muxer?.stop() }
+                        }
+                    }
                     runCatching { muxer?.release() }
                 }
             }
@@ -541,6 +651,40 @@ object SlowMoVideoProcessor {
             targetWidth = targetW,
             targetHeight = targetH,
         )
+    }
+
+    /**
+     * Queries the device's hardware H.264 encoder for the maximum supported frame rate at
+     * `(targetWidth, targetHeight)` so 60 fps and 120 fps boosts stay crash-free across devices.
+     */
+    private fun resolveHardwareSafeFps(
+        encoder: MediaCodec,
+        targetWidth: Int,
+        targetHeight: Int,
+        sourceFps: Int,
+        targetFpsPreset: TargetFpsPreset,
+    ): Int {
+        val desired = targetFpsPreset.resolveTargetFps(sourceFps = sourceFps, maxHardwareFps = 120)
+        val videoCaps = runCatching {
+            encoder.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+        }.getOrNull() ?: return desired.coerceIn(15, 60)
+
+        val maxSupported = runCatching {
+            val rateRange = videoCaps.getSupportedFrameRatesFor(targetWidth, targetHeight)
+            rateRange.upper.toInt().coerceIn(24, 120)
+        }.getOrElse {
+            runCatching { videoCaps.supportedFrameRates.upper.coerceIn(24, 120) }.getOrDefault(60)
+        }
+
+        val resolved = FrameRateScheduler.resolveSafeOutputFps(
+            sourceFps = sourceFps,
+            preset = targetFpsPreset,
+            maxHardwareFps = maxSupported,
+        )
+        if (resolved < desired) {
+            Log.i(TAG, "Hardware H.264 encoder caps ${targetWidth}×${targetHeight} at ${resolved}fps (requested ${desired}fps)")
+        }
+        return resolved
     }
 
     private fun configureEncoderSafely(
@@ -822,6 +966,113 @@ class RenderCancelledException : Exception("Slow-motion render cancelled by user
  */
 object SlowMoAudioMuxer {
 
+    /**
+     * Bit-exact 1× original audio passthrough remuxer for FPS Boost mode.
+     * Copies compressed trimmed audio packets directly alongside the interpolated high-FPS video
+     * with zero decode/re-encode overhead and exact original audio quality and pitch.
+     */
+    fun muxWithOriginalAudioPassthrough(
+        context: Context,
+        originalUri: Uri,
+        videoOnlyFile: File,
+        finalOutputFile: File,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        isCancelled: AtomicBoolean,
+        onAudioProgress: ((Float) -> Unit)? = null,
+    ): Boolean {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
+        return try {
+            videoExtractor.setDataSource(videoOnlyFile.absolutePath)
+            val vTrack = (0 until videoExtractor.trackCount).firstOrNull {
+                videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: return false
+            videoExtractor.selectTrack(vTrack)
+            val videoFormat = videoExtractor.getTrackFormat(vTrack)
+
+            audioExtractor.setDataSource(context, originalUri, null)
+            val aTrack = (0 until audioExtractor.trackCount).firstOrNull {
+                audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return false
+            audioExtractor.selectTrack(aTrack)
+            val audioFormat = audioExtractor.getTrackFormat(aTrack)
+
+            val startUs = trimStartMs * 1000L
+            val endUs = trimEndMs * 1000L
+            if (startUs > 0L) {
+                audioExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            }
+
+            muxer = MediaMuxer(finalOutputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val muxVideoTrack = muxer.addTrack(videoFormat)
+            val muxAudioTrack = muxer.addTrack(audioFormat)
+            muxer.start()
+            muxerStarted = true
+
+            val copyBuf = ByteBuffer.allocateDirect(512 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var videoSamples = 0
+            while (true) {
+                if (isCancelled.get()) return false
+                copyBuf.clear()
+                val size = videoExtractor.readSampleData(copyBuf, 0)
+                if (size < 0) break
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = videoExtractor.sampleTime
+                info.flags = videoExtractor.sampleFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                muxer.writeSampleData(muxVideoTrack, copyBuf, info)
+                videoSamples++
+                videoExtractor.advance()
+            }
+            if (videoSamples == 0) return false
+            onAudioProgress?.invoke(0.55f)
+
+            var audioOriginUs = -1L
+            var lastAudioPtsUs = -1L
+            while (true) {
+                if (isCancelled.get()) return false
+                copyBuf.clear()
+                val size = audioExtractor.readSampleData(copyBuf, 0)
+                val sampleTimeUs = audioExtractor.sampleTime
+                if (size < 0 || sampleTimeUs > endUs) break
+                if (sampleTimeUs >= startUs - 5_000L) {
+                    if (audioOriginUs < 0L) audioOriginUs = sampleTimeUs
+                    val shiftedPts = (sampleTimeUs - audioOriginUs).coerceAtLeast(lastAudioPtsUs + 1L)
+                    lastAudioPtsUs = shiftedPts
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = shiftedPts
+                    info.flags = audioExtractor.sampleFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                    muxer.writeSampleData(muxAudioTrack, copyBuf, info)
+                }
+                audioExtractor.advance()
+            }
+
+            muxerStarted = false
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            onAudioProgress?.invoke(1.0f)
+            true
+        } catch (t: Throwable) {
+            Log.w("SlowMoAudioMuxer", "Original audio passthrough skipped: ${t.message}")
+            false
+        } finally {
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor.release() }
+            if (muxerStarted) {
+                muxerStarted = false
+                runCatching { muxer?.stop() }
+            }
+            runCatching { muxer?.release() }
+        }
+    }
+
     fun muxWithSlowMoAudio(
         context: Context,
         originalUri: Uri,
@@ -831,6 +1082,7 @@ object SlowMoAudioMuxer {
         trimEndMs: Long,
         speedFactor: Float,
         isCancelled: AtomicBoolean,
+        onAudioProgress: ((Float) -> Unit)? = null,
     ): Boolean {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
@@ -908,6 +1160,7 @@ object SlowMoAudioMuxer {
                 }
             }
             if (totalSamples < channelCount * 64) return false
+            onAudioProgress?.invoke(0.30f)
 
             val flatPcm = ShortArray(totalSamples)
             var offset = 0
@@ -935,6 +1188,7 @@ object SlowMoAudioMuxer {
                     stretchedBytes[byteCursor++] = ((v shr 8) and 0xFF).toByte()
                 }
             }
+            onAudioProgress?.invoke(0.55f)
 
             // 2. Encode stretched PCM to AAC and mux with video
             val encFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount).apply {
@@ -946,10 +1200,6 @@ object SlowMoAudioMuxer {
                 configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 start()
             }
-
-            muxer = MediaMuxer(finalOutputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val muxVideoTrack = muxer.addTrack(videoFormat)
-            var muxAudioTrack = -1
 
             val encInfo = MediaCodec.BufferInfo()
             val encodedAudioPackets = mutableListOf<Pair<ByteArray, MediaCodec.BufferInfo>>()
@@ -991,8 +1241,9 @@ object SlowMoAudioMuxer {
                             outBuf.limit(encInfo.offset + encInfo.size)
                             val copy = ByteArray(encInfo.size)
                             outBuf.get(copy)
+                            val cleanFlags = encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
                             val infoCopy = MediaCodec.BufferInfo().apply {
-                                set(0, copy.size, encInfo.presentationTimeUs, encInfo.flags)
+                                set(0, copy.size, encInfo.presentationTimeUs, cleanFlags)
                             }
                             encodedAudioPackets.add(copy to infoCopy)
                         }
@@ -1002,8 +1253,12 @@ object SlowMoAudioMuxer {
                 }
             }
 
-            if (audioOutFormat == null) return false
-            muxAudioTrack = muxer.addTrack(audioOutFormat)
+            if (audioOutFormat == null || encodedAudioPackets.isEmpty()) return false
+            onAudioProgress?.invoke(0.80f)
+
+            muxer = MediaMuxer(finalOutputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val muxVideoTrack = muxer.addTrack(videoFormat)
+            val muxAudioTrack = muxer.addTrack(audioOutFormat)
             muxer.start()
             muxerStarted = true
 
@@ -1017,7 +1272,7 @@ object SlowMoAudioMuxer {
                 vInfo.offset = 0
                 vInfo.size = size
                 vInfo.presentationTimeUs = videoExtractor.sampleTime
-                vInfo.flags = videoExtractor.sampleFlags
+                vInfo.flags = videoExtractor.sampleFlags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
                 muxer.writeSampleData(muxVideoTrack, copyBuf, vInfo)
                 videoExtractor.advance()
             }
@@ -1026,6 +1281,11 @@ object SlowMoAudioMuxer {
             for ((bytes, info) in encodedAudioPackets) {
                 muxer.writeSampleData(muxAudioTrack, ByteBuffer.wrap(bytes), info)
             }
+            muxerStarted = false
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            onAudioProgress?.invoke(1.0f)
             true
         } catch (t: Throwable) {
             Log.w("SlowMoAudioMuxer", "Audio stretch mux skipped: ${t.message}")
@@ -1037,7 +1297,10 @@ object SlowMoAudioMuxer {
             runCatching { audioEncoder?.release() }
             runCatching { videoExtractor.release() }
             runCatching { audioExtractor.release() }
-            if (muxerStarted) runCatching { muxer?.stop() }
+            if (muxerStarted) {
+                muxerStarted = false
+                runCatching { muxer?.stop() }
+            }
             runCatching { muxer?.release() }
         }
     }

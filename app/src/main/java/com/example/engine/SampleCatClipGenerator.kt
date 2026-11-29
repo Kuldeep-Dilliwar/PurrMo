@@ -51,10 +51,12 @@ object SampleCatClipGenerator {
         val inputSurface = encoder.createInputSurface()
         encoder.start()
 
-        val muxer = MediaMuxer(sampleFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var muxer: MediaMuxer? = null
         var trackIndex = -1
         var muxerStarted = false
+        var samplesWritten = 0
         val bufferInfo = MediaCodec.BufferInfo()
+        val writeInfo = MediaCodec.BufferInfo()
 
         fun drainEncoder(endOfStream: Boolean) {
             if (endOfStream) encoder.signalEndOfInputStream()
@@ -65,22 +67,33 @@ object SampleCatClipGenerator {
                         if (!endOfStream) break
                     }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        trackIndex = muxer.addTrack(encoder.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
+                        if (!muxerStarted) {
+                            val mx = muxer ?: MediaMuxer(
+                                sampleFile.absolutePath,
+                                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                            ).also { muxer = it }
+                            trackIndex = mx.addTrack(encoder.outputFormat)
+                            mx.start()
+                            muxerStarted = true
+                        }
                     }
                     outIndex >= 0 -> {
+                        val isEosFlag = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val encoded = encoder.getOutputBuffer(outIndex)
-                        if (encoded != null && bufferInfo.size > 0 &&
+                        val mx = muxer
+                        if (encoded != null && mx != null && bufferInfo.size > 0 &&
                             (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 &&
                             muxerStarted
                         ) {
                             encoded.position(bufferInfo.offset)
                             encoded.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, encoded, bufferInfo)
+                            val cleanFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+                            writeInfo.set(bufferInfo.offset, bufferInfo.size, bufferInfo.presentationTimeUs, cleanFlags)
+                            mx.writeSampleData(trackIndex, encoded, writeInfo)
+                            samplesWritten++
                         }
                         encoder.releaseOutputBuffer(outIndex, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                        if (isEosFlag) break
                     }
                 }
             }
@@ -114,8 +127,13 @@ object SampleCatClipGenerator {
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
             runCatching { inputSurface.release() }
-            if (muxerStarted) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            if (muxerStarted) {
+                muxerStarted = false
+                if (samplesWritten > 0) {
+                    runCatching { muxer?.stop() }
+                }
+            }
+            runCatching { muxer?.release() }
         }
 
         Uri.fromFile(sampleFile)

@@ -12,6 +12,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FFE0D4?style=for-the-badge&logo=jetpackcompose&logoColor=361F2A&labelColor=E57A57)](https://developer.android.com/compose)
 [![OpenGL ES 3.0](https://img.shields.io/badge/GPU-OpenGL%20ES%203.0-FDE4EC?style=for-the-badge&logo=opengl&logoColor=361F2A&labelColor=D84B7E)](https://www.khronos.org/opengles/)
 [![Lightweight APK](https://img.shields.io/badge/APK-~9%20MB-E9F5DB?style=for-the-badge&logo=android&logoColor=2B4022&labelColor=5E8B48)](../../releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F9C7D3?style=for-the-badge&logo=gnu&logoColor=361F2A&labelColor=8E5B72)](LICENSE)
 [![Free APK Download](https://img.shields.io/badge/Download-Free%20APK-D84B7E?style=for-the-badge&logo=github&logoColor=FFFFFF&labelColor=361F2A)](../../releases/latest)
 
 <br />
@@ -154,6 +155,16 @@ gradle :app:assembleDebug
 ```
 
 The generated APK will be output at `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## License
+
+Copyright © 2026 **Kuldeep Dilliwar**
+
+**PurrMo** is free and open-source software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. You are free to use, study, share, and modify PurrMo under the terms of the GPLv3 — and any distributed modifications or forks must also remain open source under the same license.
+
+See the full license text in [`LICENSE`](LICENSE).
 
 ---
 

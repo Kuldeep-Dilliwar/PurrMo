@@ -18,6 +18,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.RenderProgress
+import com.example.engine.RenderProgressTracker
 import com.example.engine.SpeedPreset
 import com.example.ui.components.formatDurationMs
 import java.io.File
@@ -132,9 +133,11 @@ object PurrMoNotifications {
         } else {
             context.getString(R.string.notif_progress_title)
         }
+        val etaLabel = RenderProgressTracker.formatEtaShort(progress.estimatedRemainingMs)
+        val etaSuffix = if (etaLabel != null) " · $etaLabel" else ""
         val queueSuffix = if (waitingCount > 0) " · $waitingCount in queue" else ""
-        val contentLine = "$clipTitle · $pct%$queueSuffix"
-        val subLine = "$pct% · ${progress.generatedOutputFrames} smooth frames$queueSuffix"
+        val contentLine = "$clipTitle · $pct%$etaSuffix$queueSuffix"
+        val subLine = "$pct%$etaSuffix · ${progress.generatedOutputFrames} smooth frames$queueSuffix"
 
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_cat_notif)
@@ -146,7 +149,7 @@ object PurrMoNotifications {
                 NotificationCompat.BigTextStyle()
                     .bigText("$clipTitle\n$subLine\n${progress.stageLabel}"),
             )
-            .setProgress(100, pct, progress.fraction <= 0.02f)
+            .setProgress(100, pct, progress.fraction <= 0f && progress.currentSourceFrame == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -190,14 +193,18 @@ object PurrMoNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val speedLabel = SpeedPreset.fromFactor(clip.speedFactor).label
+        val speedPreset = SpeedPreset.fromFactor(clip.speedFactor)
         val durationLabel = formatDurationMs(clip.outputDurationMs)
         val queueNote = if (remainingInQueue > 0) {
             " ($remainingInQueue more weaving in queue…)"
         } else {
             ""
         }
-        val cuteBody = "\"${clip.title}\" is now $durationLabel of silky $speedLabel slow motion!$queueNote Tap to watch ✨"
+        val cuteBody = if (speedPreset.isFpsBoostOnly) {
+            "\"${clip.title}\" is now boosted to silky ${clip.fps} fps ($durationLabel)!$queueNote Tap to watch ✨"
+        } else {
+            "\"${clip.title}\" is now $durationLabel of silky ${speedPreset.label} (${clip.fps} fps) slow motion!$queueNote Tap to watch ✨"
+        }
 
         val previewBitmap = loadClipThumbOrFallback(context, clip.thumbnailPath)
         val catIcon = getCachedLogoAvatar(context)

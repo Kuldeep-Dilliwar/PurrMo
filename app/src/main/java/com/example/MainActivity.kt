@@ -398,7 +398,9 @@ private fun PurrMoAppShell(
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically(),
                     ) {
-                        val pct = ((activeProgress?.fraction ?: 0.01f) * 100f).roundToInt().coerceIn(0, 100)
+                        val pct = ((activeProgress?.fraction ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
+                        val etaShort = com.example.engine.RenderProgressTracker.formatEtaShort(activeProgress?.estimatedRemainingMs)
+                        val etaBannerSuffix = if (etaShort != null) " · $etaShort" else ""
                         val batchLabel = if (queueSnapshot.batchTotalCount > 1) {
                             "${queueSnapshot.currentBatchIndex}/${queueSnapshot.batchTotalCount}"
                         } else {
@@ -436,9 +438,9 @@ private fun PurrMoAppShell(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = if (activeJob != null) {
-                                                "${activeJob.displayName} · $pct%"
+                                                "${activeJob.displayName} · $pct%$etaBannerSuffix"
                                             } else {
-                                                "Weaving queue · $pct%"
+                                                "Weaving queue · $pct%$etaBannerSuffix"
                                             },
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -464,7 +466,7 @@ private fun PurrMoAppShell(
                                     }
                                 }
                                 LinearProgressIndicator(
-                                    progress = { (activeProgress?.fraction ?: 0.02f).coerceIn(0f, 1f) },
+                                    progress = { (activeProgress?.fraction ?: 0f).coerceIn(0f, 1f) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(50)),
@@ -483,6 +485,7 @@ private fun PurrMoAppShell(
                                 onTrySampleClip = viewModel::loadSampleCatClip,
                                 onUpdateTrim = viewModel::updateTrimRange,
                                 onSelectSpeed = viewModel::selectSpeedPreset,
+                                onSelectTargetFps = viewModel::selectTargetFps,
                                 onSelectSmoothness = viewModel::selectSmoothnessPreset,
                                 onSelectOutputQuality = viewModel::selectOutputQuality,
                                 onSetMuteAudio = viewModel::setMuteAudio,

@@ -125,7 +125,10 @@ fun PawProgressMeter(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
         label = "paw_progress",
     )
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh

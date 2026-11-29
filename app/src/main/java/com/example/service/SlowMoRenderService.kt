@@ -23,6 +23,7 @@ import com.example.engine.RenderProgress
 import com.example.engine.SlowMoVideoProcessor
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
+import com.example.engine.TargetFpsPreset
 import com.example.ui.viewmodel.RenderState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ data class RenderJobRequest(
     val speedPreset: SpeedPreset,
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
+    val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 )
@@ -101,6 +103,7 @@ object RenderServiceController {
             speedPreset = request.speedPreset,
             smoothnessPreset = request.smoothnessPreset,
             outputQuality = request.outputQuality,
+            targetFpsPreset = request.targetFpsPreset,
             muteAudio = request.muteAudio,
             previewBitmap = request.previewBitmap,
         )
@@ -119,7 +122,7 @@ object RenderServiceController {
                 queuePosition = 1
                 _renderState.value = RenderState.Rendering(
                     RenderProgress(
-                        fraction = 0.01f,
+                        fraction = 0f,
                         currentSourceFrame = 0,
                         estimatedSourceFrames = 1,
                         generatedOutputFrames = 0,
@@ -289,7 +292,7 @@ object RenderServiceController {
             cancelCurrentFlag.set(false)
             activeJobInternal = next
             activeProgressInternal = RenderProgress(
-                fraction = 0.01f,
+                fraction = 0f,
                 currentSourceFrame = 0,
                 estimatedSourceFrames = 1,
                 generatedOutputFrames = 0,
@@ -386,6 +389,7 @@ object RenderServiceController {
                 speedPreset = job.speedPreset,
                 smoothnessPreset = job.smoothnessPreset,
                 outputQuality = job.outputQuality,
+                targetFpsPreset = job.targetFpsPreset,
                 muteAudio = job.muteAudio,
                 isCancelled = cancelCurrentFlag,
                 onProgress = { progress ->
@@ -400,13 +404,18 @@ object RenderServiceController {
                 },
             )
 
-            val clipTitle = "${job.displayName} (${job.speedPreset.label})"
+            val modeSuffix = when {
+                job.speedPreset.isFpsBoostOnly -> "${result.fps}fps Boost"
+                job.targetFpsPreset != TargetFpsPreset.MATCH_SOURCE -> "${job.speedPreset.label} · ${result.fps}fps"
+                else -> job.speedPreset.label
+            }
+            val clipTitle = "${job.displayName} ($modeSuffix)"
             val entity = SlowMoClipEntity(
                 title = clipTitle,
                 filePath = result.outputFilePath,
                 thumbnailPath = result.thumbnailPath,
                 speedFactor = job.speedPreset.factor,
-                qualityPreset = "${job.outputQuality.displayName} · ${job.smoothnessPreset.displayName}",
+                qualityPreset = "${job.outputQuality.displayName} · ${result.fps}fps · ${job.smoothnessPreset.displayName}",
                 originalDurationMs = result.originalTrimDurationMs,
                 outputDurationMs = result.outputDurationMs,
                 width = result.outputWidth,
@@ -550,7 +559,7 @@ class SlowMoRenderService : Service() {
                     ?: snap.queuedJobs.firstOrNull()?.displayName
                     ?: "PurrMo Clip"
                 val initialProgress = snap.activeProgress ?: RenderProgress(
-                    fraction = 0.01f,
+                    fraction = 0f,
                     currentSourceFrame = 0,
                     estimatedSourceFrames = 1,
                     generatedOutputFrames = 0,

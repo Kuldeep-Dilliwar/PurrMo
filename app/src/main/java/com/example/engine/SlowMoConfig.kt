@@ -13,13 +13,54 @@ enum class SpeedPreset(
     val multiplierText: String,
     val intermediateFrames: Int,
 ) {
+    NORMAL_BOOST(factor = 1.0f, label = "1x", multiplierText = "FPS Boost", intermediateFrames = 0),
     HALF(factor = 0.5f, label = "0.5x", multiplierText = "2× slower", intermediateFrames = 1),
     QUARTER(factor = 0.25f, label = "0.25x", multiplierText = "4× slower", intermediateFrames = 3),
     EIGHTH(factor = 0.125f, label = "0.125x", multiplierText = "8× slower", intermediateFrames = 7);
 
+    val isFpsBoostOnly: Boolean
+        get() = this == NORMAL_BOOST
+
     companion object {
         fun fromFactor(factor: Float): SpeedPreset =
             entries.minByOrNull { kotlin.math.abs(it.factor - factor) } ?: QUARTER
+
+        fun badgeLabelForClip(speedFactor: Float, fps: Int): String {
+            val preset = fromFactor(speedFactor)
+            return if (preset.isFpsBoostOnly) "${fps}fps" else preset.label
+        }
+    }
+}
+
+/**
+ * User-selectable target output frame-rate preset.
+ * Powers both 1× FPS Boost (e.g. 30 → 60/120 fps at normal speed) and high-FPS slow motion.
+ */
+enum class TargetFpsPreset(
+    val targetFps: Int?,
+    val displayName: String,
+    val cuteHint: String,
+) {
+    MATCH_SOURCE(
+        targetFps = null,
+        displayName = "Match",
+        cuteHint = "Native FPS",
+    ),
+    FPS_60(
+        targetFps = 60,
+        displayName = "60 fps",
+        cuteHint = "Silky 60 🐾",
+    ),
+    FPS_120(
+        targetFps = 120,
+        displayName = "120 fps",
+        cuteHint = "Purr 120 ✨",
+    );
+
+    fun resolveTargetFps(sourceFps: Int, maxHardwareFps: Int = 120): Int {
+        val safeSource = sourceFps.coerceIn(15, 120)
+        val desired = targetFps ?: safeSource
+        return desired.coerceIn(15, maxHardwareFps.coerceAtLeast(30))
     }
 }
 
@@ -91,7 +132,7 @@ enum class OutputQualityPreset(
         maxLongSide = null,
         bitsPerPixelFactor = 0.30,
         minBitRate = 5_000_000,
-        maxBitRate = 45_000_000,
+        maxBitRate = 60_000_000,
     ),
 }
 
@@ -151,7 +192,7 @@ object OutputResolutionHelper {
         preset: OutputQualityPreset,
         sourceBitRate: Int? = null,
     ): Int {
-        val safeFps = fps.coerceIn(15, 60)
+        val safeFps = fps.coerceIn(15, 120)
         val computed = (width.toLong() * height.toLong() * safeFps.toLong() * preset.bitsPerPixelFactor)
             .roundToLong()
 
@@ -198,6 +239,7 @@ data class RenderProgress(
     val stageLabel: String,
     val currentFps: Float = 0f,
     val elapsedMs: Long = 0L,
+    val estimatedRemainingMs: Long? = null,
 )
 
 data class RenderResult(

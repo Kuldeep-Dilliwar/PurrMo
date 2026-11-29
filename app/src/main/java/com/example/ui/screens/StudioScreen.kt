@@ -86,6 +86,7 @@ import com.example.engine.OutputQualityPreset
 import com.example.engine.OutputResolutionHelper
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
+import com.example.engine.TargetFpsPreset
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderProgressDialog
@@ -107,6 +108,7 @@ fun StudioScreen(
     onTrySampleClip: () -> Unit,
     onUpdateTrim: (Long, Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
+    onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
@@ -200,6 +202,7 @@ fun StudioScreen(
                 onBackToHome = onClearVideo,
                 onUpdateTrim = onUpdateTrim,
                 onSelectSpeed = onSelectSpeed,
+                onSelectTargetFps = onSelectTargetFps,
                 onSelectSmoothness = onSelectSmoothness,
                 onSelectOutputQuality = onSelectOutputQuality,
                 onSetMuteAudio = onSetMuteAudio,
@@ -525,7 +528,7 @@ private fun RecentClipCard(
                         .padding(6.dp),
                 ) {
                     Text(
-                        text = SpeedPreset.fromFactor(clip.speedFactor).label,
+                        text = SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -556,6 +559,7 @@ private fun StudioEditorContent(
     onBackToHome: () -> Unit,
     onUpdateTrim: (Long, Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
+    onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
@@ -693,17 +697,28 @@ private fun StudioEditorContent(
 
         // Native MediaPlayer Video Stage
         if (completedClip != null && uiState.previewMode == PreviewMode.PURRMO) {
+            val donePreset = SpeedPreset.fromFactor(completedClip.speedFactor)
+            val resultStageBadge = if (donePreset.isFpsBoostOnly) {
+                "PurrMo ${completedClip.fps}fps Boost · GLES 3.0"
+            } else {
+                "PurrMo ${donePreset.label} · ${completedClip.fps}fps · GLES 3.0"
+            }
             VideoPlayerStage(
                 videoUri = Uri.fromFile(File(completedClip.filePath)),
-                badgeLabel = "PurrMo ${SpeedPreset.fromFactor(completedClip.speedFactor).label} · GLES 3.0",
+                badgeLabel = resultStageBadge,
                 resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
                 playbackSpeed = 1.0f,
                 muteAudio = false,
             )
         } else {
+            val previewStageBadge = if (uiState.speedPreset.isFpsBoostOnly) {
+                "Preview 1x → ${uiState.resolvedTargetFps}fps"
+            } else {
+                "Preview ${uiState.speedPreset.label}"
+            }
             VideoPlayerStage(
                 videoUri = video.uri,
-                badgeLabel = "Preview ${uiState.speedPreset.label}",
+                badgeLabel = previewStageBadge,
                 resolutionLabel = "${video.displayWidth}×${video.displayHeight} · ${video.fps}fps",
                 trimStartMs = uiState.trimStartMs,
                 trimEndMs = uiState.trimEndMs,
@@ -720,6 +735,7 @@ private fun StudioEditorContent(
         ) {
             if (completedState != null) {
                 val resultClip = completedState.clip
+                val isBoostResult = SpeedPreset.fromFactor(resultClip.speedFactor).isFpsBoostOnly
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
@@ -744,7 +760,11 @@ private fun StudioEditorContent(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = stringResource(R.string.result_ready_title),
+                                text = if (isBoostResult) {
+                                    stringResource(R.string.result_ready_fps_boost_title, resultClip.fps)
+                                } else {
+                                    stringResource(R.string.result_ready_title)
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
@@ -923,7 +943,7 @@ private fun StudioEditorContent(
                     onTrimChanged = onUpdateTrim,
                 )
 
-                // 2. Slow-Motion Speed Presets
+                // 2. Speed & FPS Boost Mode Presets
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = stringResource(R.string.label_speed_preset),
@@ -931,7 +951,7 @@ private fun StudioEditorContent(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SpeedPreset.entries.forEach { preset ->
                             val selected = uiState.speedPreset == preset
@@ -952,31 +972,164 @@ private fun StudioEditorContent(
                                     .testTag("speed_preset_${preset.name.lowercase()}"),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
                                         text = preset.label,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimary
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
+                                        maxLines = 1,
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "+${preset.intermediateFrames} GPU",
+                                        text = if (preset.isFpsBoostOnly) {
+                                            "FPS Boost"
+                                        } else {
+                                            preset.multiplierText
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
+                    }
+                }
+
+                // 2.5 Cute Output Frame Rate (FPS Boost & High-FPS Slow-Mo)
+                val targetFpsValue = uiState.resolvedTargetFps
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_target_fps),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (targetFpsValue > video.fps) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            modifier = Modifier.testTag("projected_fps_badge"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = PurrMoIcons.Pets,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (targetFpsValue != video.fps) {
+                                        "${video.fps} → ${targetFpsValue} fps"
+                                    } else {
+                                        "${targetFpsValue} fps"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (targetFpsValue > video.fps) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TargetFpsPreset.entries.forEach { preset ->
+                            val selected = uiState.targetFpsPreset == preset
+                            val subtitleText = if (preset == TargetFpsPreset.MATCH_SOURCE) {
+                                "${video.fps} fps"
+                            } else {
+                                preset.cuteHint
+                            }
+                            Surface(
+                                onClick = { onSelectTargetFps(preset) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("target_fps_${preset.name.lowercase()}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.targetFpsPreset == TargetFpsPreset.FPS_120) {
+                        Text(
+                            text = stringResource(R.string.fps_hw_guard_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (uiState.speedPreset.isFpsBoostOnly && video.fps >= targetFpsValue) {
+                        Text(
+                            text = stringResource(R.string.fps_already_smooth_hint, video.fps),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
 
@@ -1162,10 +1315,10 @@ private fun StudioEditorContent(
                             },
                             label = {
                                 Text(
-                                    text = if (video.hasAudio) {
-                                        stringResource(R.string.audio_slowmo_label)
-                                    } else {
-                                        "No Audio"
+                                    text = when {
+                                        !video.hasAudio -> "No Audio"
+                                        uiState.speedPreset.isFpsBoostOnly -> stringResource(R.string.audio_original_label)
+                                        else -> stringResource(R.string.audio_slowmo_label)
                                     },
                                 )
                             },
@@ -1180,8 +1333,20 @@ private fun StudioEditorContent(
             }
         }
 
-        // Primary Create PurrMo / Add to Queue Action Button (never blocks the user!)
+        // Primary Create PurrMo / Boost FPS / Add to Queue Action Button (never blocks the user!)
         val isQueueActive = uiState.renderState is RenderState.Rendering
+        val primaryCtaLabel = when {
+            isQueueActive && uiState.speedPreset.isFpsBoostOnly ->
+                "${stringResource(R.string.action_add_to_queue)} · ${uiState.resolvedTargetFps}fps Boost"
+            isQueueActive ->
+                "${stringResource(R.string.action_add_to_queue)} · ${uiState.speedPreset.label} · ${uiState.resolvedTargetFps}fps"
+            uiState.speedPreset.isFpsBoostOnly ->
+                "${stringResource(R.string.action_boost_fps, uiState.resolvedTargetFps)} · ${uiState.outputQuality.displayName}"
+            uiState.targetFpsPreset != TargetFpsPreset.MATCH_SOURCE ->
+                "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.resolvedTargetFps}fps"
+            else ->
+                "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
+        }
         Button(
             onClick = onStartRender,
             enabled = !uiState.isLoadingVideo,
@@ -1203,11 +1368,7 @@ private fun StudioEditorContent(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (isQueueActive) {
-                    "${stringResource(R.string.action_add_to_queue)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
-                } else {
-                    "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
-                },
+                text = primaryCtaLabel,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

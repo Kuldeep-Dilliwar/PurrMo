@@ -490,28 +490,34 @@ class EglWarpingRenderer(
 
     fun release() {
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+            if (eglContext != EGL14.EGL_NO_CONTEXT && eglSurface != EGL14.EGL_NO_SURFACE) {
+                val isCurrent = EGL14.eglGetCurrentContext() == eglContext ||
+                    EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+                if (isCurrent) {
+                    if (textures[0] != 0) {
+                        GLES30.glDeleteTextures(textures.size, textures, 0)
+                        textures.fill(0)
+                    }
+                    if (program != 0) {
+                        GLES30.glDeleteProgram(program)
+                        program = 0
+                    }
+                    if (vertexShader != 0) {
+                        GLES30.glDeleteShader(vertexShader)
+                        vertexShader = 0
+                    }
+                    if (fragmentShader != 0) {
+                        GLES30.glDeleteShader(fragmentShader)
+                        fragmentShader = 0
+                    }
+                }
+            }
             EGL14.eglMakeCurrent(
                 eglDisplay,
                 EGL14.EGL_NO_SURFACE,
                 EGL14.EGL_NO_SURFACE,
                 EGL14.EGL_NO_CONTEXT,
             )
-            if (textures[0] != 0) {
-                GLES30.glDeleteTextures(textures.size, textures, 0)
-                textures.fill(0)
-            }
-            if (program != 0) {
-                GLES30.glDeleteProgram(program)
-                program = 0
-            }
-            if (vertexShader != 0) {
-                GLES30.glDeleteShader(vertexShader)
-                vertexShader = 0
-            }
-            if (fragmentShader != 0) {
-                GLES30.glDeleteShader(fragmentShader)
-                fragmentShader = 0
-            }
             if (eglSurface != EGL14.EGL_NO_SURFACE) {
                 EGL14.eglDestroySurface(eglDisplay, eglSurface)
                 eglSurface = EGL14.EGL_NO_SURFACE

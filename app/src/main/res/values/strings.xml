@@ -22,12 +22,16 @@
     <string name="preview_tab_original">Original</string>
     <string name="preview_tab_purrmo">PurrMo Result</string>
     <string name="label_trim_range">Trim Highlight</string>
-    <string name="label_speed_preset">Slow-Mo Speed</string>
+    <string name="label_speed_preset">Speed &amp; Mode</string>
+    <string name="label_target_fps">Output Frame Rate</string>
+    <string name="fps_hw_guard_hint">PurrMo auto-guards 120 fps to your phone\'s hardware encoder limit.</string>
+    <string name="fps_already_smooth_hint">Source is already %1$d fps — try 120 fps or Slow-Mo for extra silkiness!</string>
     <string name="label_smoothness_quality">Optical-Flow Smoothness</string>
     <string name="label_output_quality">Output Quality</string>
     <string name="label_audio_track">Soundtrack</string>
     <string name="audio_mute_label">Mute (Dreamy)</string>
     <string name="audio_slowmo_label">Slow-Mo Audio</string>
+    <string name="audio_original_label">Original Audio</string>
     <string name="speed_half_desc">2× slower · 1 GPU frame</string>
     <string name="speed_quarter_desc">4× slower · 3 GPU frames</string>
     <string name="speed_eighth_desc">8× slower · 7 GPU frames</string>
@@ -35,6 +39,7 @@
     <string name="quality_balanced">Balanced</string>
     <string name="quality_silky">Silky</string>
     <string name="action_create_purrmo">Create PurrMo</string>
+    <string name="action_boost_fps">Boost to %1$d fps</string>
     <string name="action_new_edit">Edit Another</string>
     <string name="cd_play_pause">Play or pause video preview</string>
     <string name="cd_hero_illustration">Kitten leaping gracefully in slow motion</string>
@@ -58,6 +63,7 @@
 
     <!-- Export & Share -->
     <string name="result_ready_title">Purr-fect Slow Motion Ready!</string>
+    <string name="result_ready_fps_boost_title">Purr-fect %1$d fps Boost Ready!</string>
     <string name="action_save_gallery">Save to Gallery</string>
     <string name="action_saved_gallery">Saved in Gallery</string>
     <string name="action_share_clip">Share</string>

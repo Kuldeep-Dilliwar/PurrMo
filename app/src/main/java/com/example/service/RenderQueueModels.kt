@@ -12,6 +12,7 @@ import com.example.engine.OutputQualityPreset
 import com.example.engine.RenderProgress
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
+import com.example.engine.TargetFpsPreset
 
 /**
  * Immutable snapshot of a user-configured slow-motion render job so queuing multiple clips (or
@@ -26,6 +27,7 @@ data class QueuedRenderJob(
     val speedPreset: SpeedPreset,
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
+    val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 ) {
