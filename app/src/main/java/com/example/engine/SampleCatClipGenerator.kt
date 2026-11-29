@@ -52,9 +52,11 @@ object SampleCatClipGenerator {
         encoder.start()
 
         var muxer: MediaMuxer? = null
+        var muxerFormat: MediaFormat? = null
         var trackIndex = -1
         var muxerStarted = false
         var samplesWritten = 0
+        var lastMuxedPtsUs = -1L
         val bufferInfo = MediaCodec.BufferInfo()
         val writeInfo = MediaCodec.BufferInfo()
 
@@ -68,29 +70,42 @@ object SampleCatClipGenerator {
                     }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
-                            val mx = muxer ?: MediaMuxer(
-                                sampleFile.absolutePath,
-                                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-                            ).also { muxer = it }
-                            trackIndex = mx.addTrack(encoder.outputFormat)
-                            mx.start()
-                            muxerStarted = true
+                            muxerFormat = encoder.outputFormat
                         }
                     }
                     outIndex >= 0 -> {
                         val isEosFlag = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        val isCodecConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         val encoded = encoder.getOutputBuffer(outIndex)
-                        val mx = muxer
-                        if (encoded != null && mx != null && bufferInfo.size > 0 &&
-                            (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 &&
-                            muxerStarted
-                        ) {
-                            encoded.position(bufferInfo.offset)
-                            encoded.limit(bufferInfo.offset + bufferInfo.size)
-                            val cleanFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
-                            writeInfo.set(bufferInfo.offset, bufferInfo.size, bufferInfo.presentationTimeUs, cleanFlags)
-                            mx.writeSampleData(trackIndex, encoded, writeInfo)
-                            samplesWritten++
+                        if (encoded != null && bufferInfo.size > 0 && !isCodecConfig) {
+                            if (!muxerStarted) {
+                                val fmt = muxerFormat ?: encoder.outputFormat
+                                val mx = MediaMuxer(
+                                    sampleFile.absolutePath,
+                                    MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+                                )
+                                muxer = mx
+                                trackIndex = mx.addTrack(fmt)
+                                mx.start()
+                                muxerStarted = true
+                            }
+                            val mx = muxer
+                            if (mx != null && muxerStarted) {
+                                encoded.position(bufferInfo.offset)
+                                encoded.limit(bufferInfo.offset + bufferInfo.size)
+                                val safePts = bufferInfo.presentationTimeUs.coerceAtLeast(
+                                    if (lastMuxedPtsUs < 0L) 0L else lastMuxedPtsUs + 1L,
+                                )
+                                lastMuxedPtsUs = safePts
+                                val cleanFlags = if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                                } else {
+                                    0
+                                }
+                                writeInfo.set(bufferInfo.offset, bufferInfo.size, safePts, cleanFlags)
+                                mx.writeSampleData(trackIndex, encoded, writeInfo)
+                                samplesWritten++
+                            }
                         }
                         encoder.releaseOutputBuffer(outIndex, false)
                         if (isEosFlag) break

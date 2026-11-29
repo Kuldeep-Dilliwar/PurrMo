@@ -38,9 +38,13 @@ sealed interface RenderState {
     data class Rendering(val progress: RenderProgress) : RenderState
     data class Completed(
         val clip: SlowMoClipEntity,
+        val requestedFps: Int = clip.fps,
         val renderElapsedMs: Long = 0L,
         val averageRenderFps: Float = 0f,
-    ) : RenderState
+    ) : RenderState {
+        val wasFpsHardwareCapped: Boolean
+            get() = requestedFps > clip.fps
+    }
     data class Error(val message: String) : RenderState
 }
 
@@ -94,6 +98,17 @@ class PurrMoViewModel(
                 _uiState.update { current ->
                     val becameCompleted = serviceState is RenderState.Completed &&
                         current.renderState !is RenderState.Completed
+                    val capNotice = if (becameCompleted && serviceState.wasFpsHardwareCapped) {
+                        getApplication<Application>().getString(
+                            com.example.R.string.fps_hw_capped_notice,
+                            serviceState.requestedFps,
+                            serviceState.clip.fps,
+                            serviceState.clip.width,
+                            serviceState.clip.height,
+                        )
+                    } else {
+                        null
+                    }
                     current.copy(
                         renderState = serviceState,
                         previewMode = if (becameCompleted) PreviewMode.PURRMO else current.previewMode,
@@ -102,6 +117,7 @@ class PurrMoViewModel(
                         } else {
                             current.isRenderDialogMinimized
                         },
+                        snackbarMessage = capNotice ?: current.snackbarMessage,
                     )
                 }
             }
@@ -218,7 +234,11 @@ class PurrMoViewModel(
         _uiState.update { current ->
             val srcFps = current.sourceVideo?.fps ?: 30
             val nextFps = if (preset.isFpsBoostOnly && current.targetFpsPreset == TargetFpsPreset.MATCH_SOURCE) {
-                if (srcFps >= 60) TargetFpsPreset.FPS_120 else TargetFpsPreset.FPS_60
+                when {
+                    srcFps >= 120 -> TargetFpsPreset.FPS_240
+                    srcFps >= 60 -> TargetFpsPreset.FPS_120
+                    else -> TargetFpsPreset.FPS_60
+                }
             } else {
                 current.targetFpsPreset
             }

@@ -47,7 +47,7 @@ object MediaExportHelper {
                         detectedFps = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }
                             .getOrElse {
                                 runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrDefault(30)
-                            }.coerceIn(15, 60)
+                            }.coerceIn(15, 240)
                     } else if (mime.startsWith("audio/")) {
                         hasAudio = true
                     }

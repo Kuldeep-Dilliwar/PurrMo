@@ -127,6 +127,137 @@ class FrameRateSchedulerTest {
             ),
         )
         assertEquals("60fps", SpeedPreset.badgeLabelForClip(1.0f, 60))
+        assertEquals("240fps", SpeedPreset.badgeLabelForClip(1.0f, 240))
         assertEquals("0.25x", SpeedPreset.badgeLabelForClip(0.25f, 30))
+    }
+
+    @Test
+    fun thirtyToTwoFortyFpsBoostProducesEightXFramesWithExactDuration() {
+        val scheduler = FrameRateScheduler(
+            speedFactor = SpeedPreset.NORMAL_BOOST.factor,
+            targetFps = 240,
+        )
+
+        val emitted = mutableListOf<FrameRateScheduler.ScheduledFrame>()
+        emitted.add(scheduler.onFirstSourceFrame(0L))
+
+        // 1.0 second of 30fps source => 241 frames (t=0 .. t=1.0s at 240fps)
+        for (i in 1..30) {
+            val ptsUs = (i.toLong() * 1_000_000L) / 30L
+            emitted.addAll(scheduler.onNextSourceFrame(ptsUs))
+        }
+
+        assertEquals(241, emitted.size)
+        assertEquals(0L, emitted.first().presentationTimeUs)
+        assertEquals(1_000_000L, emitted.last().presentationTimeUs)
+        assertEquals(1_000_000L, scheduler.totalScheduledDurationUs)
+    }
+
+    @Test
+    fun sixtyToTwoFortyFpsBoostProducesFourFramesPerStepAndCapsWhenHardwareLower() {
+        val scheduler = FrameRateScheduler(
+            speedFactor = SpeedPreset.NORMAL_BOOST.factor,
+            targetFps = 240,
+        )
+        scheduler.onFirstSourceFrame(0L)
+
+        // One 60fps interval = 16,667us => 4 frames at 240fps
+        val stepFrames = scheduler.onNextSourceFrame(16_667L)
+        assertEquals(4, stepFrames.size)
+        assertEquals(0.25f, stepFrames[0].t, 0.01f)
+        assertEquals(1.00f, stepFrames[3].t, 0.01f)
+
+        // Hardware cap guard for 240fps preset
+        assertEquals(
+            120,
+            FrameRateScheduler.resolveSafeOutputFps(
+                sourceFps = 30,
+                preset = TargetFpsPreset.FPS_240,
+                maxHardwareFps = 120,
+            ),
+        )
+        assertEquals(
+            60,
+            FrameRateScheduler.resolveSafeOutputFps(
+                sourceFps = 30,
+                preset = TargetFpsPreset.FPS_240,
+                maxHardwareFps = 60,
+            ),
+        )
+        assertEquals(
+            240,
+            FrameRateScheduler.resolveSafeOutputFps(
+                sourceFps = 30,
+                preset = TargetFpsPreset.FPS_240,
+                maxHardwareFps = 240,
+            ),
+        )
+    }
+
+    @Test
+    fun passthroughAudioPtsLocksToVideoOriginAndTrimsTrailingTail() {
+        val videoOrigin = 2_000_000L
+        val videoDuration = 1_500_000L
+
+        // Pre-origin audio packet far before first video frame must be dropped
+        assertEquals(
+            null,
+            FrameRateScheduler.shiftPassthroughAudioPtsUs(
+                sampleTimeUs = 1_950_000L,
+                videoOriginPtsUs = videoOrigin,
+                maxVideoDurationUs = videoDuration,
+                lastWrittenAudioPtsUs = -1L,
+            ),
+        )
+
+        // First audio packet slightly after video origin keeps its exact positive phase offset
+        val firstPts = FrameRateScheduler.shiftPassthroughAudioPtsUs(
+            sampleTimeUs = 2_012_000L,
+            videoOriginPtsUs = videoOrigin,
+            maxVideoDurationUs = videoDuration,
+            lastWrittenAudioPtsUs = -1L,
+        )
+        assertEquals(12_000L, firstPts)
+
+        // Duplicate/jittered timestamp remains strictly monotonic
+        val nextPts = FrameRateScheduler.shiftPassthroughAudioPtsUs(
+            sampleTimeUs = 2_012_000L,
+            videoOriginPtsUs = videoOrigin,
+            maxVideoDurationUs = videoDuration,
+            lastWrittenAudioPtsUs = firstPts!!,
+        )
+        assertEquals(12_001L, nextPts)
+
+        // Trailing audio past video end + tolerance is trimmed cleanly
+        assertEquals(
+            null,
+            FrameRateScheduler.shiftPassthroughAudioPtsUs(
+                sampleTimeUs = videoOrigin + videoDuration + 30_000L,
+                videoOriginPtsUs = videoOrigin,
+                maxVideoDurationUs = videoDuration,
+                lastWrittenAudioPtsUs = 1_490_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun stretchedSlowMoAudioFramesLockToActualVideoDuration() {
+        // 1.0s source PCM at 48kHz slowed to 0.5x where VFR video rendered 2.04s -> lock to 2.04s
+        val lockedFrames = FrameRateScheduler.resolveStretchedAudioOutFrames(
+            inPcmFrames = 48_000,
+            sampleRate = 48_000,
+            speedFactor = SpeedPreset.HALF.factor,
+            actualVideoDurationUs = 2_040_000L,
+        )
+        assertEquals(97_920, lockedFrames)
+
+        // Invalid video duration safely falls back to mathematical speedFactor stretch
+        val fallbackFrames = FrameRateScheduler.resolveStretchedAudioOutFrames(
+            inPcmFrames = 48_000,
+            sampleRate = 48_000,
+            speedFactor = SpeedPreset.QUARTER.factor,
+            actualVideoDurationUs = 0L,
+        )
+        assertEquals(192_000, fallbackFrames)
     }
 }

@@ -55,10 +55,15 @@ enum class TargetFpsPreset(
         targetFps = 120,
         displayName = "120 fps",
         cuteHint = "Purr 120 ✨",
+    ),
+    FPS_240(
+        targetFps = 240,
+        displayName = "240 fps",
+        cuteHint = "Zoomies ⚡",
     );
 
-    fun resolveTargetFps(sourceFps: Int, maxHardwareFps: Int = 120): Int {
-        val safeSource = sourceFps.coerceIn(15, 120)
+    fun resolveTargetFps(sourceFps: Int, maxHardwareFps: Int = 240): Int {
+        val safeSource = sourceFps.coerceIn(15, 240)
         val desired = targetFps ?: safeSource
         return desired.coerceIn(15, maxHardwareFps.coerceAtLeast(30))
     }
@@ -132,7 +137,7 @@ enum class OutputQualityPreset(
         maxLongSide = null,
         bitsPerPixelFactor = 0.30,
         minBitRate = 5_000_000,
-        maxBitRate = 60_000_000,
+        maxBitRate = 80_000_000,
     ),
 }
 
@@ -192,7 +197,7 @@ object OutputResolutionHelper {
         preset: OutputQualityPreset,
         sourceBitRate: Int? = null,
     ): Int {
-        val safeFps = fps.coerceIn(15, 120)
+        val safeFps = fps.coerceIn(15, 240)
         val computed = (width.toLong() * height.toLong() * safeFps.toLong() * preset.bitsPerPixelFactor)
             .roundToLong()
 
@@ -248,9 +253,13 @@ data class RenderResult(
     val outputWidth: Int,
     val outputHeight: Int,
     val fps: Int,
+    val requestedFps: Int = fps,
     val originalTrimDurationMs: Long,
     val outputDurationMs: Long,
     val totalOutputFrames: Int,
     val renderElapsedMs: Long = 0L,
     val averageRenderFps: Float = 0f,
-)
+) {
+    val wasFpsHardwareCapped: Boolean
+        get() = requestedFps > fps
+}

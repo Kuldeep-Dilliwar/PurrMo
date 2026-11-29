@@ -433,6 +433,7 @@ object RenderServiceController {
                 updateState(
                     RenderState.Completed(
                         clip = savedEntity,
+                        requestedFps = result.requestedFps,
                         renderElapsedMs = result.renderElapsedMs,
                         averageRenderFps = result.averageRenderFps,
                     ),

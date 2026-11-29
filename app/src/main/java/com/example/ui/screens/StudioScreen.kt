@@ -839,6 +839,43 @@ private fun StudioEditorContent(
                                 }
                             }
                         }
+                        if (completedState.wasFpsHardwareCapped) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("fps_hw_capped_notice"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = PurrMoIcons.HighQuality,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.fps_hw_capped_notice,
+                                            completedState.requestedFps,
+                                            resultClip.fps,
+                                            resultClip.width,
+                                            resultClip.height,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1058,7 +1095,7 @@ private fun StudioEditorContent(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         TargetFpsPreset.entries.forEach { preset ->
                             val selected = uiState.targetFpsPreset == preset
@@ -1088,7 +1125,7 @@ private fun StudioEditorContent(
                                     .testTag("target_fps_${preset.name.lowercase()}"),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
@@ -1100,6 +1137,7 @@ private fun StudioEditorContent(
                                             MaterialTheme.colorScheme.onSurface
                                         },
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
@@ -1118,7 +1156,9 @@ private fun StudioEditorContent(
                         }
                     }
 
-                    if (uiState.targetFpsPreset == TargetFpsPreset.FPS_120) {
+                    if (uiState.targetFpsPreset == TargetFpsPreset.FPS_120 ||
+                        uiState.targetFpsPreset == TargetFpsPreset.FPS_240
+                    ) {
                         Text(
                             text = stringResource(R.string.fps_hw_guard_hint),
                             style = MaterialTheme.typography.bodySmall,

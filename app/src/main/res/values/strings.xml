@@ -24,8 +24,9 @@
     <string name="label_trim_range">Trim Highlight</string>
     <string name="label_speed_preset">Speed &amp; Mode</string>
     <string name="label_target_fps">Output Frame Rate</string>
-    <string name="fps_hw_guard_hint">PurrMo auto-guards 120 fps to your phone\'s hardware encoder limit.</string>
-    <string name="fps_already_smooth_hint">Source is already %1$d fps — try 120 fps or Slow-Mo for extra silkiness!</string>
+    <string name="fps_hw_guard_hint">Keeps full sharp resolution and auto-caps 120/240 fps to your phone\'s hardware encoder limit.</string>
+    <string name="fps_already_smooth_hint">Source is already %1$d fps — try a higher FPS or Slow-Mo for extra silkiness!</string>
+    <string name="fps_hw_capped_notice">Hardware capped %1$d fps → %2$d fps at %3$d×%4$d to keep video razor sharp.</string>
     <string name="label_smoothness_quality">Optical-Flow Smoothness</string>
     <string name="label_output_quality">Output Quality</string>
     <string name="label_audio_track">Soundtrack</string>
