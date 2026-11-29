@@ -176,10 +176,19 @@ jobs:
           mv dist/PurrMo.apk "dist/PurrMo-${TAG}.apk"
           (cd dist && sha256sum "PurrMo-${TAG}.apk" > SHA256SUMS.txt)
 
+      - name: Refresh rolling latest tag & release (keeps dates and source code in sync)
+        if: steps.meta.outputs.tag == 'latest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/latest" >/dev/null 2>&1 || true
+
       - name: Create GitHub Release with direct APK download
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.meta.outputs.title }}
           draft: false
           prerelease: false
