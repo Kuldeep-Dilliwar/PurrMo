@@ -140,21 +140,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?, allowSharedVideo: Boolean) {
+        var consumedAction = false
         val clipId = intent?.getLongExtra(PurrMoNotifications.EXTRA_OPEN_CLIP_ID, -1L) ?: -1L
         if (clipId > 0L) {
             notificationClipIdFlow.value = clipId
+            consumedAction = true
         }
         if (intent?.getBooleanExtra(PurrMoNotifications.EXTRA_OPEN_MY_CLIPS, false) == true) {
             openMyClipsFlow.value = true
+            consumedAction = true
         }
         if (intent?.getBooleanExtra(PurrMoNotifications.EXTRA_OPEN_QUEUE_SHEET, false) == true) {
             openQueueSheetFlow.value = true
+            consumedAction = true
         }
         if (allowSharedVideo) {
             val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent)
             if (sharedRequest != null) {
                 incomingSharedVideoFlow.value = sharedRequest
+                consumedAction = true
             }
+        }
+        // Clear consumed share/notification intent extras so switching back from Android
+        // Recents or rotating the screen never replays an old clip or notification jump.
+        if (consumedAction) {
+            setIntent(Intent(this, MainActivity::class.java).apply { action = Intent.ACTION_MAIN })
         }
     }
 }
@@ -182,6 +192,7 @@ private fun PurrMoAppShell(
 
     LaunchedEffect(notificationClipId) {
         if (notificationClipId != null && notificationClipId > 0L) {
+            showQueueSheet = false
             pendingDetailClipId = notificationClipId
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeNotificationClip()
@@ -190,6 +201,7 @@ private fun PurrMoAppShell(
 
     LaunchedEffect(openMyClipsRequested) {
         if (openMyClipsRequested) {
+            showQueueSheet = false
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeOpenMyClips()
         }
@@ -206,6 +218,7 @@ private fun PurrMoAppShell(
     LaunchedEffect(incomingSharedVideo?.eventId) {
         val request = incomingSharedVideo
         if (request != null) {
+            showQueueSheet = false
             activeTab = PurrMoDestination.STUDIO
             viewModel.loadSharedVideo(request.uri)
             onConsumeSharedVideo()

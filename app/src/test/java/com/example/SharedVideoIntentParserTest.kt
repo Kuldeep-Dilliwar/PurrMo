@@ -43,4 +43,12 @@ class SharedVideoIntentParserTest {
         assertFalse(SharedVideoIntentParser.isSupportedVideoScheme(null))
         assertFalse(SharedVideoIntentParser.isSupportedVideoScheme(""))
     }
+
+    @Test
+    fun `isSupportedIncomingAction accepts SEND and VIEW and ignores sanitized MAIN`() {
+        assertTrue(SharedVideoIntentParser.isSupportedIncomingAction("android.intent.action.SEND"))
+        assertTrue(SharedVideoIntentParser.isSupportedIncomingAction("android.intent.action.VIEW"))
+        assertFalse(SharedVideoIntentParser.isSupportedIncomingAction("android.intent.action.MAIN"))
+        assertFalse(SharedVideoIntentParser.isSupportedIncomingAction(null))
+    }
 }

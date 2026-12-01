@@ -8,8 +8,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.ClipRepository
 import com.example.data.SlowMoClipEntity
+import com.example.engine.DeviceHardwareInspector
+import com.example.engine.DeviceHardwareProfile
 import com.example.engine.MediaExportHelper
 import com.example.engine.OutputQualityPreset
+import com.example.engine.OutputResolutionHelper
 import com.example.engine.RenderProgress
 import com.example.engine.SampleCatClipGenerator
 import com.example.engine.SmoothnessPreset
@@ -19,6 +22,7 @@ import com.example.engine.VideoMetadata
 import com.example.service.RenderJobRequest
 import com.example.service.RenderQueueSnapshot
 import com.example.service.RenderServiceController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class PreviewMode {
@@ -64,6 +69,7 @@ data class StudioUiState(
     val isRenderDialogMinimized: Boolean = false,
     val darkThemeEnabled: Boolean = false,
     val snackbarMessage: String? = null,
+    val hardwareProfile: DeviceHardwareProfile? = null,
 ) {
     val trimmedDurationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(0L)
@@ -73,6 +79,24 @@ data class StudioUiState(
 
     val resolvedTargetFps: Int
         get() = targetFpsPreset.resolveTargetFps(sourceFps = sourceVideo?.fps ?: 30)
+
+    val projectedOutputDimensions: Pair<Int, Int>
+        get() {
+            val video = sourceVideo ?: return 1920 to 1080
+            return OutputResolutionHelper.resolveDisplayDimensions(
+                rawWidth = video.width,
+                rawHeight = video.height,
+                rotation = video.rotation,
+                preset = outputQuality,
+            )
+        }
+
+    val currentMaxHardwareFps: Int
+        get() {
+            val profile = hardwareProfile ?: return 240
+            val (w, h) = projectedOutputDimensions
+            return profile.maxFpsForDimensions(w, h)
+        }
 }
 
 class PurrMoViewModel(
@@ -93,6 +117,12 @@ class PurrMoViewModel(
     val queueSnapshot: StateFlow<RenderQueueSnapshot> = RenderServiceController.queueSnapshot
 
     init {
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.Default) {
+                DeviceHardwareInspector.inspect()
+            }
+            _uiState.update { it.copy(hardwareProfile = profile) }
+        }
         viewModelScope.launch {
             RenderServiceController.renderState.collect { serviceState ->
                 _uiState.update { current ->

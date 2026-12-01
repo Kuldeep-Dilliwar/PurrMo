@@ -27,6 +27,7 @@ object SharedVideoIntentParser {
     fun extractIncomingVideo(intent: Intent?): IncomingVideoRequest? {
         if (intent == null) return null
         val action = intent.action ?: return null
+        if (!isSupportedIncomingAction(action)) return null
 
         return when (action) {
             Intent.ACTION_SEND -> {
@@ -58,6 +59,9 @@ object SharedVideoIntentParser {
             else -> null
         }
     }
+
+    internal fun isSupportedIncomingAction(action: String?): Boolean =
+        action == Intent.ACTION_SEND || action == Intent.ACTION_VIEW
 
     internal fun isSupportedVideoMimeType(mimeType: String?): Boolean {
         if (mimeType.isNullOrBlank()) return true

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.media.PlaybackParams
@@ -11,14 +12,18 @@ import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,9 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -70,6 +78,10 @@ fun VideoPlayerStage(
     trimEndMs: Long = Long.MAX_VALUE,
     playbackSpeed: Float = 1.0f,
     muteAudio: Boolean = false,
+    suspendHardwareDecoder: Boolean = false,
+    posterBitmap: Bitmap? = null,
+    suspendedBadgeText: String? = null,
+    onRequestResumeFromSuspended: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -187,6 +199,10 @@ fun VideoPlayerStage(
     }
 
     fun togglePlayPause() {
+        if (suspendHardwareDecoder) {
+            onRequestResumeFromSuspended?.invoke()
+            return
+        }
         val mp = playerHolder.player ?: return
         if (!playerHolder.isPrepared || playerHolder.isReleased) return
         if (playerHolder.isStarted) {
@@ -196,8 +212,14 @@ fun VideoPlayerStage(
         }
     }
 
-    // Prepare a fresh MediaPlayer whenever the source URI changes
-    DisposableEffect(videoUri, context) {
+    // Prepare a fresh MediaPlayer whenever the source URI changes — or immediately release
+    // the hardware video decoder whenever suspendHardwareDecoder is true for peak render speed.
+    DisposableEffect(videoUri, context, suspendHardwareDecoder) {
+        if (suspendHardwareDecoder) {
+            isPrepared = false
+            isPlaying = false
+            return@DisposableEffect onDispose { }
+        }
         isPrepared = false
         isPlaying = false
         val mp = MediaPlayer()
@@ -311,7 +333,8 @@ fun VideoPlayerStage(
     }
 
     // Live timecode polling + tight trim-end loop enforcement (never calls mp.isPlaying)
-    LaunchedEffect(videoUri, isPrepared) {
+    LaunchedEffect(videoUri, isPrepared, suspendHardwareDecoder) {
+        if (suspendHardwareDecoder) return@LaunchedEffect
         while (true) {
             val mp = playerHolder.player
             if (mp != null && isPrepared && playerHolder.isPrepared && !playerHolder.isReleased && playerHolder.isStarted) {
@@ -348,60 +371,77 @@ fun VideoPlayerStage(
             .clickable { togglePlayPause() }
             .testTag("video_player_stage"),
     ) {
-        // Fit-inside TextureView that naturally honors Compose's rounded clip shape
+        // Fit-inside TextureView OR lightweight resting poster frame while hardware decoder is released
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize(),
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(
-                                surfaceTexture: SurfaceTexture,
-                                width: Int,
-                                height: Int,
-                            ) {
-                                playerHolder.attachSurfaceTexture(surfaceTexture)
-                                val mp = playerHolder.player
-                                if (mp != null && playerHolder.pendingAutoStart) {
-                                    startPlaybackIfReady(mp)
+            if (suspendHardwareDecoder) {
+                if (posterBitmap != null && !posterBitmap.isRecycled) {
+                    val posterImage = remember(posterBitmap) { posterBitmap.asImageBitmap() }
+                    Image(
+                        bitmap = posterImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x661F1218)),
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    playerHolder.attachSurfaceTexture(surfaceTexture)
+                                    val mp = playerHolder.player
+                                    if (mp != null && playerHolder.pendingAutoStart) {
+                                        startPlaybackIfReady(mp)
+                                    }
                                 }
-                            }
 
-                            override fun onSurfaceTextureSizeChanged(
-                                surfaceTexture: SurfaceTexture,
-                                width: Int,
-                                height: Int,
-                            ) = Unit
+                                override fun onSurfaceTextureSizeChanged(
+                                    surfaceTexture: SurfaceTexture,
+                                    width: Int,
+                                    height: Int,
+                                ) = Unit
 
-                            override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                                val mp = playerHolder.player
-                                if (mp != null && playerHolder.isStarted) {
-                                    pausePlayback(mp)
-                                    playerHolder.pendingAutoStart = true
+                                override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                                    val mp = playerHolder.player
+                                    if (mp != null && playerHolder.isStarted) {
+                                        pausePlayback(mp)
+                                        playerHolder.pendingAutoStart = true
+                                    }
+                                    playerHolder.releaseSurface()
+                                    return true
                                 }
-                                playerHolder.releaseSurface()
-                                return true
-                            }
 
-                            override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                                override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                            }
                         }
-                    }
-                },
-                onRelease = { view ->
-                    view.surfaceTextureListener = null
-                    playerHolder.releaseSurface()
-                },
-                modifier = Modifier.aspectRatio(
-                    ratio = videoAspectRatio,
-                    matchHeightConstraintsFirst = videoAspectRatio < 4f / 3f,
-                ),
-            )
+                    },
+                    onRelease = { view ->
+                        view.surfaceTextureListener = null
+                        playerHolder.releaseSurface()
+                    },
+                    modifier = Modifier.aspectRatio(
+                        ratio = videoAspectRatio,
+                        matchHeightConstraintsFirst = videoAspectRatio < 4f / 3f,
+                    ),
+                )
+            }
         }
 
         // Top metadata badges
@@ -438,26 +478,82 @@ fun VideoPlayerStage(
             }
         }
 
-        // Center tactile play/pause indicator
-        AnimatedVisibility(
-            visible = isPrepared && !isPlaying,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                shadowElevation = 6.dp,
-                modifier = Modifier.size(62.dp),
+        // Center tactile play/pause indicator OR hardware-priority resting pill
+        if (suspendHardwareDecoder) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 16.dp)
+                    .testTag("preview_hardware_suspended_overlay"),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(34.dp),
-                    )
+                if (onRequestResumeFromSuspended != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(62.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.cd_play_pause),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+                    if (!suspendedBadgeText.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+                if (!suspendedBadgeText.isNullOrBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xCC26141D),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = PurrMoIcons.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = suspendedBadgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFEEF4),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            AnimatedVisibility(
+                visible = isPrepared && !isPlaying,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(62.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.cd_play_pause),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
                 }
             }
         }

@@ -35,12 +35,28 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ---
 
+## What's New
+
+- **240 fps (*Zoomies*) & Frame-Locked Audio Sync**: Boost clips up to `240 fps` with a resolution-first hardware encoder ladder (`240 → 120 → 60 → 30 fps`), bit-exact 1× original audio passthrough, and duration-locked slow-mo soundtrack stretching.
+- **"Your Phone's Purr Engine" Hardware Inspector**: Live tappable **Hardware / Software Accelerated** status pill right beneath the FPS presets, gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS buttons above your device's limit, and a full **720p / 1080p / 4K Max FPS** breakdown sheet.
+- **Render Hardware Priority (Zero Preview Contention)**: Automatically releases the Studio preview `MediaPlayer` and hardware video decoder the instant rendering starts — dedicating 100% of your phone's VPU, GPU, and audio resources to rendering, and keeping the preview gently paused on a crisp still frame until tapped when minimized.
+- **Single-Window Recent Apps (`singleTask`)**: Locked to one clean PurrMo card in Android's Recent Apps across Home, Share Sheet, Open With, and Notifications — reusing your open window and jumping straight to newly shared or finished clips without duplicate windows.
+- **Zero-Delay 0%–100% Progress & Theme-Matched FPS Icons**: Removed artificial startup and completion delays so renders begin immediately and jump straight to your finished Result Card at 100%, with crisp theme-tinted monochrome vector icons on every FPS button.
+
+---
+
 ## Features
 
 - **Real GPU Optical-Flow Frame Interpolation**: Synthesizes brand-new intermediate frames instead of choppy frame duplication — supporting both **1× FPS Boost** (`30 → 60 / 120 / 240 fps` at normal playback speed) and **High-FPS Slow Motion** (`0.5x`, `0.25x`, `0.125x`).
 - **Up to 240 fps (*Zoomies*) with Resolution-First Hardware Guard**:
   - Choose **Match** (native FPS), **60 fps** (*Silky*), **120 fps** (*Purr*), or **240 fps** (*Zoomies*) with theme-matched monochrome vector icons beside every preset.
   - Prioritizes crisp native resolution first and automatically steps down a resolution-first hardware encoder FPS ladder (`240 → 120 → 60 → 30 fps`) if a phone's H.264 encoder cannot sustain 240 fps at 1080p/4K — showing a friendly hardware-cap note on the Result Card when capped.
+- **Cute Hardware & Acceleration Inspector ("Your Phone's Purr Engine")**:
+  - Live tappable **Hardware / Software Acceleration Status Pill** right beneath the FPS presets showing your phone's real max FPS for your current video resolution, plus gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS presets above your phone's hardware limit.
+  - Tapping the pill opens **Your Phone's Purr Engine**, a friendly sheet showing whether H.264 video encoding and OpenGL ES 3.0 GPU warping are **Hardware** or **Software Accelerated**, your exact GPU & codec names, CPU optical-flow core count, and a real **720p / 1080p / 4K Max FPS Table** synced to your selected Output Quality.
+- **Render Hardware Priority (Zero Preview Contention)**:
+  - Immediately stops and releases the Studio preview `MediaPlayer` and hardware video decoder as soon as rendering starts so your phone's video decoder, GPU warper, and encoder run at maximum speed with zero background audio or VPU contention.
+  - When you tap **Hide & Run in Background** to trim or queue another clip, the preview stays paused on a crisp still frame with a **Tap to play** button — keeping the hardware decoder freed until you choose to play — and automatically resumes straight into your finished PurrMo Result once rendering completes.
 - **Frame-Locked Audio Sync**:
   - **1× FPS Boost**: Bit-exact original audio passthrough anchored to the exact first decoded video frame timestamp (`videoOriginPtsUs`) and trimmed cleanly to rendered video duration, so lip-sync stays locked at 60 / 120 / 240 fps with zero quality or pitch loss.
   - **Slow-Mo Soundtrack**: Linear PCM time-stretching locked directly to the actual rendered video duration (`actualVideoDurationUs`) and interleaved in ascending PTS order with the video track inside `MediaMuxer`.
@@ -62,9 +78,10 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
   - **Before / After Comparison**: Instant native `MediaPlayer` + `TextureView` toggle between your trimmed original clip and the freshly rendered PurrMo result.
 - **Multi-Video Priority Render Queue & Screen-Off Rendering**:
   - Queue multiple videos back-to-back without waiting — tap the live top banner anytime to open the **Priority Render Queue** sheet to reorder (`Bump to Next`, `Up`, `Down`) or cancel individual jobs.
-  - Powered by an Android Foreground Service (`mediaProcessing`) with per-clip WakeLock renewal and automatic player decoder release when your screen turns off.
+  - Powered by an Android Foreground Service (`mediaProcessing`) with per-clip WakeLock renewal and automatic player decoder release when your screen turns off or while rendering.
   - Delivers a cute per-video completion alert with thumbnail plus an **All Done!** batch summary notification.
-- **Android Share Sheet & Open With Target**: Send any video straight into PurrMo from Google Photos, Gallery, Files, or messaging apps.
+- **Single-Window Recent Apps & Android Share / Open With Target**:
+  - Send any video straight into PurrMo from Google Photos, Gallery, Files, or messaging apps — locked to one clean single-task window (`singleTask` + `documentLaunchMode="never"` + `maxRecents="1"`) so Recent Apps never fills up with duplicate PurrMo cards.
 - **Built-In Sample Cat Clip**: Tap **Try Sample Cat Clip** on first launch to procedurally encode a real 2-second 30fps animated kitten MP4 on-device and test the full optical-flow pipeline immediately.
 - **On-Device My Clips Gallery**: Room-backed local gallery with LRU-cached thumbnails, speed & FPS badges, full-screen playback modal, rename, delete, one-tap **Save to Android Gallery** (`Movies/PurrMo` via `MediaStore`), and native Android **Share Sheet** support.
 - **Ultra-Lightweight (~9 MB) & Privacy-Friendly**: Uses Android's zero-permission Photo Picker (`PickVisualMedia`), scoped `MediaStore` export, lightweight native player/thumbnail/icon components, and 100% on-device GPU processing.
@@ -76,7 +93,10 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 PurrMo runs a zero-quality-loss, memory-recycled video interpolation & audio-sync pipeline directly on-device:
 
 ```text
-  Input Video (Photo Picker / Share Sheet / Open With)
+  Input Video (Photo Picker / Share Sheet / Open With · Single-Task Routing)
+         │
+         ▼
+  PreviewHardwarePolicy (Releases Studio MediaPlayer + VPU Decoder on Render Start)
          │
          ▼
   MediaExtractor + MediaCodec (Hardware Decode · Rotation-Aware · Trimmed)
@@ -103,11 +123,13 @@ PurrMo runs a zero-quality-loss, memory-recycled video interpolation & audio-syn
         SlowMoAudioMuxer (1x Passthrough or Duration-Locked Stretch · PTS-Interleaved MP4)
 ```
 
-Key GPU & Codec engineering details baked in:
+Key GPU, Codec & Android Lifecycle engineering details baked in:
 - **GPU Planar YUV420 + O(1) Ping-Pong Texture Swapping**: Uploads raw `GL_R8` luma/chroma planes via `glTexSubImage2D` and flips texture slot indices in O(1) — cutting CPU→GPU upload bandwidth by **5.3×** at 1080p while keeping exact ITU-R **BT.709** (HD) / **BT.601** (SD) color accuracy.
 - **Single Reused `FlowWorkspace` + O(1) Integral-Image Structure Tensors**: Pre-allocates all pyramid buffers once per render to eliminate per-frame heap churn and GC pauses.
+- **Real On-Device Hardware Probing (`DeviceHardwareInspector`)**: Queries `MediaCodecList` + `VideoCapabilities` (including Android 10+ `isHardwareAccelerated` / `isSoftwareOnly` flags) and performs a lightweight 1×1 headless `EGL14`/`GLES30` `GL_RENDERER` probe once off-thread to power live 720p/1080p/4K FPS caps and HW/SW badges.
+- **Uncontested VPU/GPU Render Priority (`PreviewHardwarePolicy`)**: Deterministically detaches and releases the Studio `MediaPlayer` + `TextureView` surface whenever rendering is active (and keeps it released while minimized until tapped), avoiding concurrent hardware decoder bottlenecks on mid-range SoCs.
 - **Exact PTS Scheduling & Frame-Locked Audio Muxing**: `FrameRateScheduler` maps variable-frame-rate input timestamps directly to target 60 / 120 / 240 fps slots, while `SlowMoAudioMuxer` anchors passthrough or stretched AAC packets to `videoOriginPtsUs` / `actualVideoDurationUs` and interleaves both tracks in ascending PTS order.
-- **Strict GLES 3.0 & Hardware Encoder Compliance**: Uses `GL_UNPACK_ALIGNMENT = 1`, `GL_NEAREST` on `GL_RG32F` (with automatic packed `RGBA8` fallback on exotic GPUs), keyframe-gated 0-based MP4 muxing, and queries `MediaCodecInfo.VideoCapabilities` so Original 1080p/4K and 240 fps exports stay safe across devices.
+- **Strict GLES 3.0, MP4 Muxer & Single-Task Hygiene**: Uses `GL_UNPACK_ALIGNMENT = 1`, `GL_NEAREST` on `GL_RG32F` (with automatic packed `RGBA8` fallback on exotic GPUs), keyframe-gated 0-based MP4 muxing finalized cleanly before encoder teardown, and `singleTask` + `documentLaunchMode="never"` + `maxRecents="1"` with consumed-intent cleanup.
 - **Cooperative Cancellation**: Pressing **Cancel Render** safely stops the render thread, releases EGL/MediaCodec surfaces, and deletes partial temporary files.
 
 ---
@@ -117,9 +139,9 @@ Key GPU & Codec engineering details baked in:
 | Layer | Technology |
 | --- | --- |
 | **UI & Design** | Kotlin, Jetpack Compose, Material 3, Adaptive `NavigationBar` / `NavigationRail`, Edge-to-Edge Insets |
-| **Typography & Lightweight Media** | Bundled WebP Cat Art & Google Fonts (`Fredoka` + `Quicksand`), Theme-Matched `PurrMoIcons` Vector Registry, Native `MediaPlayer` + `TextureView`, LRU-Cached `LocalThumbnailImage` |
-| **Video, Audio & GPU Engine** | `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `EGL14`, `GLES30` (`#version 300 es`), Multi-Core Pyramidal DIS Optical Flow, `FrameRateScheduler`, `SlowMoAudioMuxer` |
-| **Persistence, Background & Export** | Room Database (KSP), `mediaProcessing` Foreground Service + Priority Queue, Scoped `MediaStore` (`Movies/PurrMo`), `FileProvider` Share Sheet |
+| **Typography & Lightweight Media** | Bundled WebP Cat Art & Google Fonts (`Fredoka` + `Quicksand`), Theme-Matched `PurrMoIcons` Vector Registry, Native `MediaPlayer` + `TextureView` with `PreviewHardwarePolicy`, LRU-Cached `LocalThumbnailImage` |
+| **Video, Audio & GPU Engine** | `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `EGL14`, `GLES30` (`#version 300 es`), Multi-Core Pyramidal DIS Optical Flow, `FrameRateScheduler`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
+| **Persistence, Background & Export** | Room Database (KSP), `mediaProcessing` Foreground Service + Priority Queue, Single-Task Share/Open-With Routing, Scoped `MediaStore` (`Movies/PurrMo`), `FileProvider` Share Sheet |
 
 ---
 
@@ -129,13 +151,14 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **6 PurrMo unit test suites**:
+- Runs all **7 PurrMo unit test suites**:
   - `DenseOpticalFlowTest`
   - `OutputResolutionHelperTest`
   - `RenderQueueOperationsTest`
   - `SharedVideoIntentParserTest`
   - `RenderProgressTrackerTest`
   - `FrameRateSchedulerTest`
+  - `DeviceHardwareInspectorTest`
 - Packages the lightweight installable **`PurrMo-latest.apk`** (~9 MB) with a `SHA256SUMS.txt` checksum.
 - Cleanly refreshes the rolling **`latest`** tag and GitHub Release so the release date, commit SHA, source code archive, and APK always match the exact newest build.
 
@@ -166,14 +189,15 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 6 PurrMo unit test suites
+# Run all 7 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.OutputResolutionHelperTest" \
   --tests "com.example.RenderQueueOperationsTest" \
   --tests "com.example.SharedVideoIntentParserTest" \
   --tests "com.example.RenderProgressTrackerTest" \
-  --tests "com.example.FrameRateSchedulerTest"
+  --tests "com.example.FrameRateSchedulerTest" \
+  --tests "com.example.DeviceHardwareInspectorTest"
 
 # Build the lightweight installable APK
 gradle :app:assembleDebug

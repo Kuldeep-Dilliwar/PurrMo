@@ -106,8 +106,7 @@ object PurrMoNotifications {
         ensureChannels(context)
         val pct = (progress.fraction * 100f).roundToInt().coerceIn(0, 100)
 
-        val openQueueIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val openQueueIntent = createSingleTaskMainIntent(context).apply {
             putExtra(EXTRA_OPEN_QUEUE_SHEET, true)
         }
         val openPending = PendingIntent.getActivity(
@@ -182,8 +181,7 @@ object PurrMoNotifications {
 
         val uniqueClipNotifId = NOTIFICATION_ID_CLIP_BASE + ((clip.id % 10_000L).toInt().coerceAtLeast(1))
 
-        val openClipIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val openClipIntent = createSingleTaskMainIntent(context).apply {
             putExtra(EXTRA_OPEN_CLIP_ID, clip.id)
         }
         val openPending = PendingIntent.getActivity(
@@ -247,8 +245,7 @@ object PurrMoNotifications {
         if (completedClips.size < 2 || !canPostNotifications(context)) return
         ensureChannels(context)
 
-        val openClipsIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val openClipsIntent = createSingleTaskMainIntent(context).apply {
             putExtra(EXTRA_OPEN_MY_CLIPS, true)
         }
         val openPending = PendingIntent.getActivity(
@@ -299,9 +296,7 @@ object PurrMoNotifications {
         if (!canPostNotifications(context)) return
         ensureChannels(context)
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val openAppIntent = createSingleTaskMainIntent(context)
         val openPending = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID_ERROR,
@@ -325,6 +320,13 @@ object PurrMoNotifications {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ERROR, notification)
         }
     }
+
+    internal fun createSingleTaskMainIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
 
     fun canPostNotifications(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -89,7 +89,7 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 6 unit test suites (Optical Flow, Quality, Queue, Share, Progress & FPS/Audio Sync)
+      - name: Run all 7 unit test suites (Optical Flow, Quality, Queue, Share, Progress, FPS/Audio Sync & Hardware Inspector)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
@@ -98,6 +98,7 @@ jobs:
           --tests "com.example.SharedVideoIntentParserTest"
           --tests "com.example.RenderProgressTrackerTest"
           --tests "com.example.FrameRateSchedulerTest"
+          --tests "com.example.DeviceHardwareInspectorTest"
 
       - name: Build installable Debug APK
         run: gradle :app:assembleDebug

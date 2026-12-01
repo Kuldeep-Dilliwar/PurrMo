@@ -81,12 +81,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SlowMoClipEntity
+import com.example.engine.DeviceHardwareInspector
 import com.example.engine.MediaExportHelper
 import com.example.engine.OutputQualityPreset
 import com.example.engine.OutputResolutionHelper
+import com.example.engine.PreviewDecoderMode
+import com.example.engine.PreviewHardwarePolicy
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
+import com.example.ui.components.HardwareInfoBottomSheet
+import com.example.ui.components.HardwareStatusPill
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderProgressDialog
@@ -569,6 +574,40 @@ private fun StudioEditorContent(
     val video = uiState.sourceVideo ?: return
     val completedState = uiState.renderState as? RenderState.Completed
     val completedClip = completedState?.clip
+    val isRendering = uiState.renderState is RenderState.Rendering
+    var showHardwareInfoSheet by remember { mutableStateOf(false) }
+    var userRequestedPlayDuringRender by remember(video.uri, isRendering) { mutableStateOf(false) }
+
+    val previewDecoderMode = PreviewHardwarePolicy.resolveMode(
+        isRendering = isRendering,
+        isRenderDialogMinimized = uiState.isRenderDialogMinimized,
+        userRequestedPlayDuringRender = userRequestedPlayDuringRender,
+    )
+    val suspendPreviewDecoder = PreviewHardwarePolicy.shouldReleaseDecoder(previewDecoderMode)
+    val suspendedPreviewBadge = when (previewDecoderMode) {
+        PreviewDecoderMode.RELEASED_FOR_RENDER_MODAL -> stringResource(R.string.preview_hw_boost_rendering)
+        PreviewDecoderMode.RELEASED_PAUSED_UNTIL_TAP -> stringResource(R.string.preview_hw_boost_tap_to_play)
+        PreviewDecoderMode.ACTIVE_PLAYBACK -> null
+    }
+    val onResumeSuspendedPreview: (() -> Unit)? =
+        if (previewDecoderMode == PreviewDecoderMode.RELEASED_PAUSED_UNTIL_TAP) {
+            { userRequestedPlayDuringRender = true }
+        } else {
+            null
+        }
+
+    val (projectedOutW, projectedOutH) = uiState.projectedOutputDimensions
+    val currentMaxHwFps = uiState.currentMaxHardwareFps
+
+    if (showHardwareInfoSheet && uiState.hardwareProfile != null) {
+        HardwareInfoBottomSheet(
+            profile = uiState.hardwareProfile,
+            outputWidth = projectedOutW,
+            outputHeight = projectedOutH,
+            currentMaxFps = currentMaxHwFps,
+            onDismiss = { showHardwareInfoSheet = false },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -692,7 +731,7 @@ private fun StudioEditorContent(
             }
         }
 
-        // Native MediaPlayer Video Stage
+        // Native MediaPlayer Video Stage (releases hardware decoder automatically during renders)
         if (completedClip != null && uiState.previewMode == PreviewMode.PURRMO) {
             val donePreset = SpeedPreset.fromFactor(completedClip.speedFactor)
             val resultStageBadge = if (donePreset.isFpsBoostOnly) {
@@ -706,6 +745,10 @@ private fun StudioEditorContent(
                 resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
                 playbackSpeed = 1.0f,
                 muteAudio = false,
+                suspendHardwareDecoder = suspendPreviewDecoder,
+                posterBitmap = video.filmstripThumbnails.firstOrNull(),
+                suspendedBadgeText = suspendedPreviewBadge,
+                onRequestResumeFromSuspended = onResumeSuspendedPreview,
             )
         } else {
             val previewStageBadge = if (uiState.speedPreset.isFpsBoostOnly) {
@@ -721,6 +764,10 @@ private fun StudioEditorContent(
                 trimEndMs = uiState.trimEndMs,
                 playbackSpeed = uiState.speedPreset.factor,
                 muteAudio = uiState.muteAudio,
+                suspendHardwareDecoder = suspendPreviewDecoder,
+                posterBitmap = video.filmstripThumbnails.firstOrNull(),
+                suspendedBadgeText = suspendedPreviewBadge,
+                onRequestResumeFromSuspended = onResumeSuspendedPreview,
             )
         }
 
@@ -1096,36 +1143,49 @@ private fun StudioEditorContent(
                     ) {
                         TargetFpsPreset.entries.forEach { preset ->
                             val selected = uiState.targetFpsPreset == preset
-                            val subtitleText = if (preset == TargetFpsPreset.MATCH_SOURCE) {
-                                "${video.fps} fps"
-                            } else {
-                                preset.cuteHint
+                            val cappedAtFps = uiState.hardwareProfile?.let {
+                                DeviceHardwareInspector.cappedFpsForPreset(
+                                    preset = preset,
+                                    sourceFps = video.fps,
+                                    maxHardwareFps = currentMaxHwFps,
+                                )
                             }
-                            val presetIcon = when (preset) {
-                                TargetFpsPreset.MATCH_SOURCE -> null
-                                TargetFpsPreset.FPS_60 -> PurrMoIcons.Pets
-                                TargetFpsPreset.FPS_120 -> PurrMoIcons.AutoAwesome
-                                TargetFpsPreset.FPS_240 -> PurrMoIcons.Bolt
+                            val isHardwareCapped = cappedAtFps != null
+                            val subtitleText = when {
+                                cappedAtFps != null -> stringResource(R.string.fps_chip_cap_hint, cappedAtFps)
+                                preset == TargetFpsPreset.MATCH_SOURCE -> "${video.fps} fps"
+                                else -> preset.cuteHint
                             }
-                            val subtitleColor = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            val presetIcon = when {
+                                isHardwareCapped -> PurrMoIcons.Pets
+                                preset == TargetFpsPreset.MATCH_SOURCE -> null
+                                preset == TargetFpsPreset.FPS_60 -> PurrMoIcons.Pets
+                                preset == TargetFpsPreset.FPS_120 -> PurrMoIcons.AutoAwesome
+                                preset == TargetFpsPreset.FPS_240 -> PurrMoIcons.Bolt
+                                else -> null
+                            }
+                            val subtitleColor = when {
+                                selected && isHardwareCapped -> MaterialTheme.colorScheme.tertiary
+                                selected -> MaterialTheme.colorScheme.primary
+                                isHardwareCapped -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             Surface(
                                 onClick = { onSelectTargetFps(preset) },
                                 shape = RoundedCornerShape(18.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
+                                color = when {
+                                    selected && isHardwareCapped -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                                    selected -> MaterialTheme.colorScheme.primaryContainer
+                                    isHardwareCapped -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    else -> MaterialTheme.colorScheme.surfaceContainer
                                 },
                                 border = BorderStroke(
                                     width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                    color = when {
+                                        selected && isHardwareCapped -> MaterialTheme.colorScheme.tertiary
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        isHardwareCapped -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
                                     },
                                 ),
                                 modifier = Modifier
@@ -1139,10 +1199,11 @@ private fun StudioEditorContent(
                                     Text(
                                         text = preset.displayName,
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
+                                        color = when {
+                                            selected && isHardwareCapped -> MaterialTheme.colorScheme.onTertiaryContainer
+                                            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            isHardwareCapped -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                                            else -> MaterialTheme.colorScheme.onSurface
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1173,15 +1234,15 @@ private fun StudioEditorContent(
                         }
                     }
 
-                    if (uiState.targetFpsPreset == TargetFpsPreset.FPS_120 ||
-                        uiState.targetFpsPreset == TargetFpsPreset.FPS_240
-                    ) {
-                        Text(
-                            text = stringResource(R.string.fps_hw_guard_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else if (uiState.speedPreset.isFpsBoostOnly && video.fps >= targetFpsValue) {
+                    HardwareStatusPill(
+                        profile = uiState.hardwareProfile,
+                        outputWidth = projectedOutW,
+                        outputHeight = projectedOutH,
+                        currentMaxFps = currentMaxHwFps,
+                        onClick = { showHardwareInfoSheet = true },
+                    )
+
+                    if (uiState.speedPreset.isFpsBoostOnly && video.fps >= targetFpsValue) {
                         Text(
                             text = stringResource(R.string.fps_already_smooth_hint, video.fps),
                             style = MaterialTheme.typography.bodySmall,

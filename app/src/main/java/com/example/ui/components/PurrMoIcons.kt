@@ -283,4 +283,25 @@ object PurrMoIcons {
                 "C12.96,17.55 11,21 11,21z",
         )
     }
+
+    val Memory: ImageVector by lazy {
+        vector(
+            "Memory",
+            false,
+            "M15,9H9v6h6V9zM13,13h-2v-2h2V13z" +
+                "M21,11V9h-2V7c0,-1.1 -0.9,-2 -2,-2h-2V3h-2v2h-2V3H9v2H7C5.9,5 5,5.9 5,7v2H3v2h2v2H3v2h2v2" +
+                "c0,1.1 0.9,2 2,2h2v2h2v-2h2v2h2v-2h2c1.1,0 2,-0.9 2,-2v-2h2v-2h-2v-2H21z" +
+                "M17,17H7V7h10V17z",
+        )
+    }
+
+    val Info: ImageVector by lazy {
+        vector(
+            "Info",
+            false,
+            "M11,7h2v2h-2V7zM11,11h2v6h-2V11z" +
+                "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10s10,-4.48 10,-10S17.52,2 12,2z" +
+                "M12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8s8,3.59 8,8S16.41,20 12,20z",
+        )
+    }
 }
