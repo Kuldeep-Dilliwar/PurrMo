@@ -3,6 +3,7 @@ package com.example.engine
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 enum class IncomingVideoSource {
@@ -17,14 +18,17 @@ data class IncomingVideoRequest(
 )
 
 /**
- * Extracts incoming video URIs from Android Share Sheet (`ACTION_SEND`) and
+ * Extracts and validates incoming video URIs from Android Share Sheet (`ACTION_SEND`) and
  * "Open with" (`ACTION_VIEW`) intents across all supported Android versions and OEMs.
  */
 object SharedVideoIntentParser {
 
     private val eventIdCounter = AtomicLong(1L)
 
-    fun extractIncomingVideo(intent: Intent?): IncomingVideoRequest? {
+    fun extractIncomingVideo(
+        intent: Intent?,
+        privateAppRoots: List<String> = emptyList(),
+    ): IncomingVideoRequest? {
         if (intent == null) return null
         val action = intent.action ?: return null
         if (!isSupportedIncomingAction(action)) return null
@@ -35,7 +39,7 @@ object SharedVideoIntentParser {
                 val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                     ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                     ?: return null
-                if (!isSupportedVideoScheme(uri.scheme)) return null
+                if (!isSupportedIncomingUri(uri, privateAppRoots)) return null
                 IncomingVideoRequest(
                     uri = uri,
                     source = IncomingVideoSource.SHARE_SHEET,
@@ -47,7 +51,7 @@ object SharedVideoIntentParser {
                 val uri = intent.data
                     ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
                     ?: return null
-                if (!isSupportedVideoScheme(uri.scheme)) return null
+                if (!isSupportedIncomingUri(uri, privateAppRoots)) return null
                 if (intent.type != null && !isSupportedVideoMimeType(intent.type)) return null
                 IncomingVideoRequest(
                     uri = uri,
@@ -58,6 +62,15 @@ object SharedVideoIntentParser {
 
             else -> null
         }
+    }
+
+    private fun isSupportedIncomingUri(uri: Uri, privateAppRoots: List<String>): Boolean {
+        val scheme = uri.scheme
+        if (!isSupportedVideoScheme(scheme)) return false
+        if (scheme.equals("file", ignoreCase = true)) {
+            if (!isExternalFilePathAllowed(uri.path, privateAppRoots)) return false
+        }
+        return true
     }
 
     internal fun isSupportedIncomingAction(action: String?): Boolean =
@@ -73,5 +86,26 @@ object SharedVideoIntentParser {
         if (scheme.isNullOrBlank()) return false
         val normalized = scheme.trim().lowercase()
         return normalized == "content" || normalized == "file"
+    }
+
+    /**
+     * Rejects external `file://` URIs that resolve inside PurrMo's own private app data,
+     * cache, or database directories so third-party apps cannot probe internal files via `ACTION_VIEW`.
+     */
+    internal fun isExternalFilePathAllowed(
+        filePath: String?,
+        privateAppRoots: List<String>,
+    ): Boolean {
+        if (filePath.isNullOrBlank()) return false
+        if (privateAppRoots.isEmpty()) return true
+        val canonicalTarget = runCatching { File(filePath).canonicalPath }.getOrNull() ?: return false
+        return privateAppRoots
+            .filter { it.isNotBlank() }
+            .none { root ->
+                val canonicalRoot = runCatching { File(root).canonicalPath }.getOrNull() ?: return@none false
+                val normalizedRoot = canonicalRoot.trimEnd(File.separatorChar)
+                canonicalTarget == normalizedRoot ||
+                    canonicalTarget.startsWith(normalizedRoot + File.separatorChar)
+            }
     }
 }

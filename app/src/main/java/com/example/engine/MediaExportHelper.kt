@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -12,7 +13,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.R
+import com.example.data.ClipRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -254,20 +258,39 @@ object MediaExportHelper {
 
     /**
      * Launches the standard Android Share Sheet using FileProvider for zero-permission secure sharing.
+     * Confines sharing strictly to PurrMo's clips directory and handles missing share targets safely.
      */
-    fun shareClip(context: Context, sourceFile: File, chooserTitle: String) {
-        if (!sourceFile.exists()) return
-        val contentUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            sourceFile,
-        )
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun shareClip(context: Context, sourceFile: File, chooserTitle: String): Boolean {
+        val clipsDir = getClipsDirectory(context)
+        if (!sourceFile.exists() || !sourceFile.isFile ||
+            !ClipRepository.isPathConfinedToDirectory(sourceFile, clipsDir)
+        ) {
+            Toast.makeText(context, R.string.toast_share_failed, Toast.LENGTH_SHORT).show()
+            return false
         }
-        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        val launched = runCatching {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                sourceFile,
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            Toast.makeText(context, R.string.toast_share_failed, Toast.LENGTH_SHORT).show()
+        }
+        return launched
     }
 
     fun getClipsDirectory(context: Context): File {

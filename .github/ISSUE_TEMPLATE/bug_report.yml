@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a crash, rendering glitch, audio sync issue, or UI bug in PurrMo
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping squish bugs in PurrMo! Please share a few quick details below so we can reproduce and fix it fast.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and what you expected to happen instead.
+      placeholder: e.g., Rendering a 4K 60fps clip at 0.25x stopped at 50%...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Pick a video or tap Try Sample Cat Clip
+        2. Select speed / FPS / quality preset
+        3. Tap Create PurrMo
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone Model & Android Version
+      placeholder: e.g., Pixel 8 Pro — Android 15 (API 35)
+    validations:
+      required: true
+  - type: input
+    id: purr_engine
+    attributes:
+      label: "Your Phone's Purr Engine Info (Optional)"
+      description: Tap the Hardware/Software Accelerated pill in Studio to see your encoder & GPU names.
+      placeholder: e.g., Hardware Accelerated · Adreno 740 · c2.qti.avc.encoder · Up to 120 fps at 1080p
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: PurrMo Version / Release Tag
+      placeholder: e.g., v1.0.0 or latest
+    validations:
+      required: false

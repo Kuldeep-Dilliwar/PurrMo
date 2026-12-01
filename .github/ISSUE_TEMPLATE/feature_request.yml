@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest a cute improvement, slow-motion feature, or workflow upgrade for PurrMo
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make PurrMo even more purr-fect? Share it below!
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Idea
+      description: Describe the feature and how it would help your slow-motion workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context or Mockups (Optional)
+      description: Add any extra details, example presets, or edge cases.
+    validations:
+      required: false

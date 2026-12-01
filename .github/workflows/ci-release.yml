@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   build_and_test:
-    name: Build, Test & Package APK
+    name: Build, Test, Lint & Package APK/AAB
     runs-on: ubuntu-latest
     env:
       GRADLE_OPTS: "-Djava.awt.headless=true"
@@ -89,7 +89,7 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 7 unit test suites (Optical Flow, Quality, Queue, Share, Progress, FPS/Audio Sync & Hardware Inspector)
+      - name: Run all 9 unit test suites (Optical Flow, Quality, Queue, Share, Progress, FPS/Audio Sync, Hardware, Storage Security & Licenses)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
@@ -99,30 +99,35 @@ jobs:
           --tests "com.example.RenderProgressTrackerTest"
           --tests "com.example.FrameRateSchedulerTest"
           --tests "com.example.DeviceHardwareInspectorTest"
+          --tests "com.example.ClipStorageSecurityTest"
+          --tests "com.example.OpenSourceLicensesTest"
+
+      - name: Run Android Lint quality gate
+        run: gradle :app:lintDebug
 
       - name: Build installable Debug APK
         run: gradle :app:assembleDebug
 
-      - name: Build signed Release APK & AAB (when release keystore secrets are configured)
+      - name: Build signed Release APK & Play Store AAB (when release keystore secrets are configured)
         id: release_build
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          trap 'rm -f my-upload-key.jks' EXIT
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Release signing secrets detected — building signed release APK and AAB..."
+            echo "Release signing secrets detected — building signed release APK and Play Store AAB..."
             echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
             gradle :app:assembleRelease :app:bundleRelease
-            rm -f my-upload-key.jks
             echo "has_signed_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "No release keystore secrets configured — using installable debug APK for free distribution."
             echo "has_signed_release=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Stage downloadable APK & SHA-256 checksum
+      - name: Stage downloadable APK, AAB & SHA-256 checksums
         run: |
           mkdir -p dist
           if [ "${{ steps.release_build.outputs.has_signed_release }}" = "true" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
@@ -133,10 +138,10 @@ jobs:
           else
             cp app/build/outputs/apk/debug/app-debug.apk dist/PurrMo.apk
           fi
-          (cd dist && sha256sum PurrMo.apk > SHA256SUMS.txt)
+          (cd dist && sha256sum PurrMo.* > SHA256SUMS.txt)
           ls -lh dist/
 
-      - name: Upload PurrMo APK artifact
+      - name: Upload PurrMo APK/AAB artifact
         uses: actions/upload-artifact@v4
         with:
           name: PurrMo-Android-APK
@@ -155,13 +160,13 @@ jobs:
       contents: write
 
     steps:
-      - name: Download built APK artifact
+      - name: Download built APK/AAB artifact
         uses: actions/download-artifact@v4
         with:
           name: PurrMo-Android-APK
           path: dist
 
-      - name: Determine release tag & rename APK
+      - name: Determine release tag, rename APK/AAB & compute checksums
         id: meta
         run: |
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
@@ -177,7 +182,10 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "title=$TITLE" >> "$GITHUB_OUTPUT"
           mv dist/PurrMo.apk "dist/PurrMo-${TAG}.apk"
-          (cd dist && sha256sum "PurrMo-${TAG}.apk" > SHA256SUMS.txt)
+          if [ -f dist/PurrMo.aab ]; then
+            mv dist/PurrMo.aab "dist/PurrMo-${TAG}.aab"
+          fi
+          (cd dist && sha256sum PurrMo-* > SHA256SUMS.txt)
 
       - name: Refresh rolling latest tag & release (keeps dates and source code in sync)
         if: steps.meta.outputs.tag == 'latest'
@@ -207,7 +215,9 @@ jobs:
             2. Open the downloaded `.apk` on your Android phone (Android 7.0 / API 24 or higher).
             3. If prompted, allow **Install unknown apps** for your browser or file manager.
             4. Tap **Install**, pick any video (or tap **Try Sample Cat Clip**), and make it purr in slow motion!
+
+            *Verify file integrity anytime using `SHA256SUMS.txt` attached below.*
           files: |
             dist/PurrMo-*.apk
-            dist/*.aab
+            dist/PurrMo-*.aab
             dist/SHA256SUMS.txt

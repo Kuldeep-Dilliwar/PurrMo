@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -104,7 +105,13 @@ class PurrMoViewModel(
     private val repository: ClipRepository,
 ) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(StudioUiState())
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(
+        StudioUiState(
+            darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME, false),
+        ),
+    )
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
     val savedClips: StateFlow<List<SlowMoClipEntity>> = repository.allClips
@@ -455,11 +462,11 @@ class PurrMoViewModel(
 
     fun renameClip(id: Long, newTitle: String) {
         viewModelScope.launch {
-            repository.renameClip(id, newTitle)
+            val savedTitle = repository.renameClip(id, newTitle) ?: return@launch
             val current = RenderServiceController.renderState.value
             if (current is RenderState.Completed && current.clip.id == id) {
                 RenderServiceController.updateState(
-                    current.copy(clip = current.clip.copy(title = newTitle.trim())),
+                    current.copy(clip = current.clip.copy(title = savedTitle)),
                 )
             }
             _uiState.update { it.copy(snackbarMessage = "Clip renamed.") }
@@ -487,7 +494,9 @@ class PurrMoViewModel(
     }
 
     fun toggleDarkTheme() {
-        _uiState.update { it.copy(darkThemeEnabled = !it.darkThemeEnabled) }
+        val nextDark = !_uiState.value.darkThemeEnabled
+        prefs.edit().putBoolean(KEY_DARK_THEME, nextDark).apply()
+        _uiState.update { it.copy(darkThemeEnabled = nextDark) }
     }
 
     fun consumeSnackbar() {
@@ -495,6 +504,9 @@ class PurrMoViewModel(
     }
 
     companion object {
+        private const val PREFS_NAME = "purrmo_prefs"
+        private const val KEY_DARK_THEME = "dark_theme_enabled"
+
         fun provideFactory(
             application: Application,
             repository: ClipRepository,

@@ -6,6 +6,19 @@
     <string name="nav_studio">Studio</string>
     <string name="nav_my_clips">My Clips</string>
     <string name="cd_toggle_theme">Toggle dark berry theme</string>
+    <string name="cd_about_licenses">About PurrMo and open-source licenses</string>
+
+    <!-- About & Open Source Licenses -->
+    <string name="about_sheet_title">About PurrMo</string>
+    <string name="about_sheet_subtitle">100% Offline · Zero Tracking · GNU GPL v3.0</string>
+    <string name="about_engine_badge">Pure Kotlin Optical Flow + Native Android GLES 3.0</string>
+    <string name="about_engine_note">Built without FFmpeg, OpenCV, or network permissions — all video decoding, encoding, muxing, and GPU warping run strictly on-device via Android platform APIs. Copyright © 2026 Kuldeep Dilliwar.</string>
+    <string name="about_section_fonts">Bundled Fonts (SIL OFL 1.1)</string>
+    <string name="about_section_libraries">Runtime Libraries &amp; Icons (Apache 2.0)</string>
+    <string name="about_section_full_texts">Full License Texts</string>
+    <string name="about_tap_to_read">Tap to view full license text</string>
+    <string name="about_tap_to_collapse">Tap to hide license text</string>
+    <string name="about_sheet_done">Purr-fect!</string>
 
     <!-- Hero / Picker -->
     <string name="hero_badge_engine">GLES 3.0 Optical Flow</string>
@@ -97,6 +110,7 @@
     <string name="action_share_clip">Share</string>
     <string name="toast_saved_gallery">Saved to Movies/PurrMo in your Gallery!</string>
     <string name="toast_save_failed">Could not save to Android Gallery.</string>
+    <string name="toast_share_failed">Could not open Android Share Sheet for this clip.</string>
     <string name="share_chooser_title">Share your PurrMo clip</string>
 
     <!-- My Clips Gallery -->

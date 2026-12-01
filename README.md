@@ -42,6 +42,7 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 - **Render Hardware Priority (Zero Preview Contention)**: Automatically releases the Studio preview `MediaPlayer` and hardware video decoder the instant rendering starts — dedicating 100% of your phone's VPU, GPU, and audio resources to rendering, and keeping the preview gently paused on a crisp still frame until tapped when minimized.
 - **Single-Window Recent Apps (`singleTask`)**: Locked to one clean PurrMo card in Android's Recent Apps across Home, Share Sheet, Open With, and Notifications — reusing your open window and jumping straight to newly shared or finished clips without duplicate windows.
 - **Zero-Delay 0%–100% Progress & Theme-Matched FPS Icons**: Removed artificial startup and completion delays so renders begin immediately and jump straight to your finished Result Card at 100%, with crisp theme-tinted monochrome vector icons on every FPS button.
+- **Production & Google Play Hardening**: Play-compliant `mediaProcessing|shortService` Foreground Service (zero `dataSync`), private on-device Auto Backup exclusions, strictly scoped `FileProvider` sharing, canonical path confinement, persisted Velvet Berry dark mode, branded Strawberry Milk launch theme, plus full [`PRIVACY.md`](PRIVACY.md), [`SECURITY.md`](SECURITY.md), and [`CONTRIBUTING.md`](CONTRIBUTING.md) docs.
 
 ---
 
@@ -78,7 +79,7 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
   - **Before / After Comparison**: Instant native `MediaPlayer` + `TextureView` toggle between your trimmed original clip and the freshly rendered PurrMo result.
 - **Multi-Video Priority Render Queue & Screen-Off Rendering**:
   - Queue multiple videos back-to-back without waiting — tap the live top banner anytime to open the **Priority Render Queue** sheet to reorder (`Bump to Next`, `Up`, `Down`) or cancel individual jobs.
-  - Powered by an Android Foreground Service (`mediaProcessing`) with per-clip WakeLock renewal and automatic player decoder release when your screen turns off or while rendering.
+  - Powered by a Play-compliant Android Foreground Service (`mediaProcessing` on Android 15+, `shortService` fallback on Android 14) with per-clip WakeLock renewal and automatic player decoder release when your screen turns off or while rendering.
   - Delivers a cute per-video completion alert with thumbnail plus an **All Done!** batch summary notification.
 - **Single-Window Recent Apps & Android Share / Open With Target**:
   - Send any video straight into PurrMo from Google Photos, Gallery, Files, or messaging apps — locked to one clean single-task window (`singleTask` + `documentLaunchMode="never"` + `maxRecents="1"`) so Recent Apps never fills up with duplicate PurrMo cards.
@@ -151,7 +152,7 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **7 PurrMo unit test suites**:
+- Runs all **9 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `OutputResolutionHelperTest`
   - `RenderQueueOperationsTest`
@@ -159,7 +160,9 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
   - `RenderProgressTrackerTest`
   - `FrameRateSchedulerTest`
   - `DeviceHardwareInspectorTest`
-- Packages the lightweight installable **`PurrMo-latest.apk`** (~9 MB) with a `SHA256SUMS.txt` checksum.
+  - `ClipStorageSecurityTest`
+  - `OpenSourceLicensesTest`
+- Packages the lightweight installable **`PurrMo-latest.apk`** (~9 MB) — plus versioned Play Store **`PurrMo-*.aab`** when signing secrets are set — with `SHA256SUMS.txt` checksums.
 - Cleanly refreshes the rolling **`latest`** tag and GitHub Release so the release date, commit SHA, source code archive, and APK always match the exact newest build.
 
 ### 2. Publishing a Permanent Versioned Release
@@ -189,7 +192,7 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 7 PurrMo unit test suites
+# Run all 9 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.OutputResolutionHelperTest" \
@@ -197,7 +200,12 @@ gradle :app:testDebugUnitTest \
   --tests "com.example.SharedVideoIntentParserTest" \
   --tests "com.example.RenderProgressTrackerTest" \
   --tests "com.example.FrameRateSchedulerTest" \
-  --tests "com.example.DeviceHardwareInspectorTest"
+  --tests "com.example.DeviceHardwareInspectorTest" \
+  --tests "com.example.ClipStorageSecurityTest" \
+  --tests "com.example.OpenSourceLicensesTest"
+
+# Run Android Lint quality checks
+gradle :app:lintDebug
 
 # Build the lightweight installable APK
 gradle :app:assembleDebug
@@ -207,13 +215,28 @@ The generated APK will be output at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
+## Privacy, Security & Contributing
+
+- **Privacy Policy (Google Play Ready):** [`PRIVACY.md`](PRIVACY.md) — 100% offline, zero `INTERNET` permission, zero data collection.
+- **Security Policy:** [`SECURITY.md`](SECURITY.md) — Responsible disclosure and on-device security architecture.
+- **Contributing Guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md) — Local setup, tests, and pull request checklist.
+- **Third-Party Licenses & Notices:** [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) & [`NOTICE`](NOTICE) — Complete attributions for bundled fonts (SIL OFL 1.1) and runtime libraries (Apache 2.0), also viewable inside PurrMo via the top-bar **About & Licenses** button.
+
+### Google Play Console Launch Checklist
+When publishing to Google Play Store using the signed `PurrMo-v*.aab` produced by CI:
+1. Add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` to GitHub Repository Secrets and push a version tag (`v1.0.0`).
+2. Paste your repository's public `PRIVACY.md` link into **Play Console → App content → Privacy policy**, and declare **No user data collected or shared** in **Data safety**.
+3. Under **Play Console → App content → Foreground service permissions**, select **Media processing (`mediaProcessing`)** and attach a short screen recording showing a user starting a PurrMo slow-motion render.
+
+---
+
 ## License
 
 Copyright © 2026 **Kuldeep Dilliwar**
 
 **PurrMo** is free and open-source software licensed under the **GNU General Public License v3.0 (GPL-3.0)**. You are free to use, study, share, and modify PurrMo under the terms of the GPLv3 — and any distributed modifications or forks must also remain open source under the same license.
 
-See the full license text in [`LICENSE`](LICENSE).
+See [`LICENSE`](LICENSE) for the full GPL-3.0 text, and [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) / [`NOTICE`](NOTICE) for bundled font and library attributions.
 
 ---
 

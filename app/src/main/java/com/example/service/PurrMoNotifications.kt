@@ -230,9 +230,7 @@ object PurrMoNotifications {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(cuteBody))
         }
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(uniqueClipNotifId, builder.build())
-        }
+        notifySafely(context, uniqueClipNotifId, builder.build())
     }
 
     /**
@@ -283,9 +281,7 @@ object PurrMoNotifications {
             .setContentIntent(openPending)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_BATCH_SUMMARY, notification)
-        }
+        notifySafely(context, NOTIFICATION_ID_BATCH_SUMMARY, notification)
     }
 
     fun postErrorNotification(
@@ -316,8 +312,22 @@ object PurrMoNotifications {
             .setContentIntent(openPending)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ERROR, notification)
+        notifySafely(context, NOTIFICATION_ID_ERROR, notification)
+    }
+
+    fun notifySafely(context: Context, notificationId: Int, notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (_: SecurityException) {
+            // Permission was revoked between check and post; fail silently.
+        } catch (_: Throwable) {
+            // Ignore OEM notification manager quirks.
         }
     }
 

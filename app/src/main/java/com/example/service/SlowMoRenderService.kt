@@ -424,7 +424,10 @@ object RenderServiceController {
                 savedToGallery = false,
             )
 
-            val repository = ClipRepository(PurrMoDatabase.getInstance(appContext).slowMoClipDao())
+            val repository = ClipRepository(
+                dao = PurrMoDatabase.getInstance(appContext).slowMoClipDao(),
+                clipsDirectory = MediaExportHelper.getClipsDirectory(appContext),
+            )
             val insertedId = repository.insertClip(entity)
             val savedEntity = entity.copy(id = insertedId)
 
@@ -664,8 +667,11 @@ class SlowMoRenderService : Service() {
                     totalInBatch = snapshot.batchTotalCount,
                     waitingCount = snapshot.pendingCount,
                 )
-                NotificationManagerCompat.from(this@SlowMoRenderService)
-                    .notify(PurrMoNotifications.NOTIFICATION_ID_PROGRESS, notif)
+                PurrMoNotifications.notifySafely(
+                    this@SlowMoRenderService,
+                    PurrMoNotifications.NOTIFICATION_ID_PROGRESS,
+                    notif,
+                )
             }
         }
     }
@@ -693,7 +699,7 @@ class SlowMoRenderService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
             }
             else -> 0
         }
@@ -711,7 +717,7 @@ class SlowMoRenderService : Service() {
         if (primaryOk) return true
 
         val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
         } else {
             0
         }

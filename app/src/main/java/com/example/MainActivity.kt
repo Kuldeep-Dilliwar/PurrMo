@@ -66,9 +66,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ClipRepository
 import com.example.data.PurrMoDatabase
 import com.example.engine.IncomingVideoRequest
+import com.example.engine.MediaExportHelper
 import com.example.engine.SharedVideoIntentParser
 import com.example.service.PurrMoNotifications
 import com.example.service.RenderQueueSnapshot
+import com.example.ui.components.AboutLicensesSheet
 import com.example.ui.components.CatEarBrandMark
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderQueueSheet
@@ -101,7 +103,10 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent, allowSharedVideo = savedInstanceState == null)
 
         val database = PurrMoDatabase.getInstance(applicationContext)
-        val repository = ClipRepository(database.slowMoClipDao())
+        val repository = ClipRepository(
+            dao = database.slowMoClipDao(),
+            clipsDirectory = MediaExportHelper.getClipsDirectory(applicationContext),
+        )
         val viewModelFactory = PurrMoViewModel.provideFactory(application, repository)
 
         setContent {
@@ -155,7 +160,12 @@ class MainActivity : ComponentActivity() {
             consumedAction = true
         }
         if (allowSharedVideo) {
-            val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent)
+            val privateRoots = listOfNotNull(
+                applicationInfo?.dataDir,
+                filesDir?.path,
+                cacheDir?.path,
+            )
+            val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent, privateRoots)
             if (sharedRequest != null) {
                 incomingSharedVideoFlow.value = sharedRequest
                 consumedAction = true
@@ -188,6 +198,7 @@ private fun PurrMoAppShell(
     var activeTab by rememberSaveable { mutableStateOf(PurrMoDestination.STUDIO) }
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showAboutSheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(notificationClipId) {
@@ -273,6 +284,16 @@ private fun PurrMoAppShell(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showAboutSheet = true },
+                            modifier = Modifier.testTag("about_licenses_button"),
+                        ) {
+                            Icon(
+                                imageVector = PurrMoIcons.Info,
+                                contentDescription = stringResource(R.string.cd_about_licenses),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         IconButton(
                             onClick = viewModel::toggleDarkTheme,
                             modifier = Modifier.testTag("toggle_theme_button"),
@@ -549,6 +570,10 @@ private fun PurrMoAppShell(
                     activeTab = PurrMoDestination.MY_CLIPS
                 },
             )
+        }
+
+        if (showAboutSheet) {
+            AboutLicensesSheet(onDismiss = { showAboutSheet = false })
         }
     }
 }
