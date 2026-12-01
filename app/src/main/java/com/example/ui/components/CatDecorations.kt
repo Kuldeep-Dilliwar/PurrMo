@@ -127,7 +127,7 @@ fun PawProgressMeter(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium,
+            stiffness = Spring.StiffnessHigh,
         ),
         label = "paw_progress",
     )

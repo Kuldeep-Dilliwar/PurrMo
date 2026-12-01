@@ -49,17 +49,17 @@ enum class TargetFpsPreset(
     FPS_60(
         targetFps = 60,
         displayName = "60 fps",
-        cuteHint = "Silky 60 🐾",
+        cuteHint = "Silky",
     ),
     FPS_120(
         targetFps = 120,
         displayName = "120 fps",
-        cuteHint = "Purr 120 ✨",
+        cuteHint = "Purr",
     ),
     FPS_240(
         targetFps = 240,
         displayName = "240 fps",
-        cuteHint = "Zoomies ⚡",
+        cuteHint = "Zoomies",
     );
 
     fun resolveTargetFps(sourceFps: Int, maxHardwareFps: Int = 240): Int {

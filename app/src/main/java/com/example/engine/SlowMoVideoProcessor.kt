@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
@@ -193,6 +192,7 @@ object SlowMoVideoProcessor {
 
                     var muxerTrackIdx = -1
                     var muxerOutputFormat: MediaFormat? = null
+                    var firstRawVideoPtsUs = -1L
                     var lastMuxedVideoPtsUs = -1L
                     val encInfo = MediaCodec.BufferInfo()
                     val writeInfo = MediaCodec.BufferInfo()
@@ -214,10 +214,16 @@ object SlowMoVideoProcessor {
                                 idx >= 0 -> {
                                     val isEosFlag = (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                                     val isCodecConfig = (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                                    val isKeyFrame = (encInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
                                     val outBuf = enc.getOutputBuffer(idx)
                                     if (outBuf != null && encInfo.size > 0 && !isCodecConfig) {
-                                        // Start MediaMuxer lazily on the first real encoded frame so
-                                        // MPEG4Writer never has an empty started track on cancel/error.
+                                        // Start MediaMuxer lazily on the first real keyframe so
+                                        // MPEG4Writer always opens with valid SPS/PPS + IDR sync at t=0.
+                                        if (!muxerStarted && !isKeyFrame) {
+                                            enc.releaseOutputBuffer(idx, false)
+                                            if (isEosFlag) break
+                                            continue
+                                        }
                                         if (!muxerStarted) {
                                             val fmt = muxerOutputFormat ?: enc.outputFormat
                                             val mx = MediaMuxer(
@@ -233,11 +239,15 @@ object SlowMoVideoProcessor {
                                         if (mx != null && muxerStarted) {
                                             outBuf.position(encInfo.offset)
                                             outBuf.limit(encInfo.offset + encInfo.size)
-                                            val safePts = encInfo.presentationTimeUs.coerceAtLeast(
+                                            if (firstRawVideoPtsUs < 0L) {
+                                                firstRawVideoPtsUs = encInfo.presentationTimeUs
+                                            }
+                                            val normalizedPts = (encInfo.presentationTimeUs - firstRawVideoPtsUs).coerceAtLeast(0L)
+                                            val safePts = normalizedPts.coerceAtLeast(
                                                 if (lastMuxedVideoPtsUs < 0L) 0L else lastMuxedVideoPtsUs + 1L,
                                             )
                                             lastMuxedVideoPtsUs = safePts
-                                            val cleanFlags = if ((encInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                            val cleanFlags = if (isKeyFrame) {
                                                 MediaCodec.BUFFER_FLAG_KEY_FRAME
                                             } else {
                                                 0
@@ -444,11 +454,8 @@ object SlowMoVideoProcessor {
 
                     drainEncoder(endOfStream = true)
 
-                    // Release video resources before optional audio mux
-                    renderer.release(); renderer = null
-                    runCatching { encoder.stop() }; runCatching { encoder.release() }; encoder = null
-                    runCatching { decoder.stop() }; runCatching { decoder.release() }; decoder = null
-                    runCatching { extractor.release() }; extractor = null
+                    // Finalize MediaMuxer cleanly right after encoder EOS drain and before tearing
+                    // down MediaCodec/EGL resources so MPEG4Writer flushes its track cleanly.
                     if (muxerStarted) {
                         muxerStarted = false
                         if (muxerSamplesWritten > 0) {
@@ -456,6 +463,12 @@ object SlowMoVideoProcessor {
                         }
                     }
                     runCatching { muxer?.release() }; muxer = null
+
+                    // Release video resources before optional audio mux
+                    renderer.release(); renderer = null
+                    runCatching { encoder.stop() }; runCatching { encoder.release() }; encoder = null
+                    runCatching { decoder.stop() }; runCatching { decoder.release() }; decoder = null
+                    runCatching { extractor.release() }; extractor = null
 
                     // Exact decoded video origin/end timestamps and rendered video duration for
                     // frame-accurate A/V lip-sync across 60 / 120 / 240 fps & VFR clips.
@@ -565,17 +578,12 @@ object SlowMoVideoProcessor {
                             currentSourceFrame = sourceFramesProcessed,
                             estimatedSourceFrames = max(sourceFramesProcessed, estimatedSourceFrames),
                             generatedOutputFrames = outputFrameCount,
-                            stageLabel = "Purr-fect! Ready to watch ✨",
+                            stageLabel = "Purr-fect! Ready to watch",
                             currentFps = avgRenderFps,
                             elapsedMs = totalElapsedMs,
                             estimatedRemainingMs = doneTracked.estimatedRemainingMs,
                         ),
                     )
-
-                    // Brief visual completion beat so the animated paw visibly finishes gliding to 100%
-                    if (!isCancelled.get()) {
-                        delay(450L)
-                    }
 
                     RenderResult(
                         outputFilePath = outputFile.absolutePath,
@@ -1138,6 +1146,8 @@ object SlowMoAudioMuxer {
             var audioIdx = 0
             var videoDone = false
             var lastVideoPtsUs = -1L
+            var videoSamplesWritten = 0
+            var audioSamplesWritten = 0
             while (!videoDone || audioIdx < audioPackets.size) {
                 if (isCancelled.get()) return false
                 val nextVideoPts = if (!videoDone) videoExtractor.sampleTime else Long.MAX_VALUE
@@ -1168,18 +1178,24 @@ object SlowMoAudioMuxer {
                         }
                         vInfo.set(0, size, safeVideoPts, cleanFlags)
                         muxer.writeSampleData(muxVideoTrack, readBuf, vInfo)
+                        videoSamplesWritten++
                         videoExtractor.advance()
                     }
                 } else if (audioIdx < audioPackets.size) {
                     val (bytes, info) = audioPackets[audioIdx++]
                     muxer.writeSampleData(muxAudioTrack, ByteBuffer.wrap(bytes), info)
+                    audioSamplesWritten++
                 }
             }
 
             muxerStarted = false
-            muxer.stop()
+            val validBothTracks = videoSamplesWritten > 0 && audioSamplesWritten > 0
+            if (validBothTracks) {
+                muxer.stop()
+            }
             muxer.release()
             muxer = null
+            if (!validBothTracks) return false
             onAudioProgress?.invoke(1.0f)
             true
         } catch (t: Throwable) {
@@ -1378,9 +1394,8 @@ object SlowMoAudioMuxer {
                             outBuf.limit(encInfo.offset + encInfo.size)
                             val copy = ByteArray(encInfo.size)
                             outBuf.get(copy)
-                            val cleanFlags = encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
                             val infoCopy = MediaCodec.BufferInfo().apply {
-                                set(0, copy.size, encInfo.presentationTimeUs, cleanFlags)
+                                set(0, copy.size, encInfo.presentationTimeUs, 0)
                             }
                             encodedAudioPackets.add(copy to infoCopy)
                         }
@@ -1408,6 +1423,8 @@ object SlowMoAudioMuxer {
             var videoDone = false
             var lastVideoPtsUs = -1L
             var lastAudioPtsUs = -1L
+            var videoSamplesWritten = 0
+            var audioSamplesWritten = 0
             while (!videoDone || audioIdx < encodedAudioPackets.size) {
                 if (isCancelled.get()) return false
                 val nextVideoPts = if (!videoDone) videoExtractor.sampleTime else Long.MAX_VALUE
@@ -1438,6 +1455,7 @@ object SlowMoAudioMuxer {
                         }
                         vInfo.set(0, size, safeVideoPts, cleanFlags)
                         muxer.writeSampleData(muxVideoTrack, copyBuf, vInfo)
+                        videoSamplesWritten++
                         videoExtractor.advance()
                     }
                 } else if (audioIdx < encodedAudioPackets.size) {
@@ -1448,12 +1466,17 @@ object SlowMoAudioMuxer {
                     lastAudioPtsUs = safeAudioPts
                     rawInfo.presentationTimeUs = safeAudioPts
                     muxer.writeSampleData(muxAudioTrack, ByteBuffer.wrap(bytes), rawInfo)
+                    audioSamplesWritten++
                 }
             }
             muxerStarted = false
-            muxer.stop()
+            val validBothTracks = videoSamplesWritten > 0 && audioSamplesWritten > 0
+            if (validBothTracks) {
+                muxer.stop()
+            }
             muxer.release()
             muxer = null
+            if (!validBothTracks) return false
             onAudioProgress?.invoke(1.0f)
             true
         } catch (t: Throwable) {

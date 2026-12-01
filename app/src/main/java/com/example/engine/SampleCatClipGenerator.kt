@@ -56,6 +56,7 @@ object SampleCatClipGenerator {
         var trackIndex = -1
         var muxerStarted = false
         var samplesWritten = 0
+        var firstRawPtsUs = -1L
         var lastMuxedPtsUs = -1L
         val bufferInfo = MediaCodec.BufferInfo()
         val writeInfo = MediaCodec.BufferInfo()
@@ -76,8 +77,14 @@ object SampleCatClipGenerator {
                     outIndex >= 0 -> {
                         val isEosFlag = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val isCodecConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        val isKeyFrame = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
                         val encoded = encoder.getOutputBuffer(outIndex)
                         if (encoded != null && bufferInfo.size > 0 && !isCodecConfig) {
+                            if (!muxerStarted && !isKeyFrame) {
+                                encoder.releaseOutputBuffer(outIndex, false)
+                                if (isEosFlag) break
+                                continue
+                            }
                             if (!muxerStarted) {
                                 val fmt = muxerFormat ?: encoder.outputFormat
                                 val mx = MediaMuxer(
@@ -93,11 +100,15 @@ object SampleCatClipGenerator {
                             if (mx != null && muxerStarted) {
                                 encoded.position(bufferInfo.offset)
                                 encoded.limit(bufferInfo.offset + bufferInfo.size)
-                                val safePts = bufferInfo.presentationTimeUs.coerceAtLeast(
+                                if (firstRawPtsUs < 0L) {
+                                    firstRawPtsUs = bufferInfo.presentationTimeUs
+                                }
+                                val normalizedPts = (bufferInfo.presentationTimeUs - firstRawPtsUs).coerceAtLeast(0L)
+                                val safePts = normalizedPts.coerceAtLeast(
                                     if (lastMuxedPtsUs < 0L) 0L else lastMuxedPtsUs + 1L,
                                 )
                                 lastMuxedPtsUs = safePts
-                                val cleanFlags = if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                                val cleanFlags = if (isKeyFrame) {
                                     MediaCodec.BUFFER_FLAG_KEY_FRAME
                                 } else {
                                     0
@@ -138,10 +149,6 @@ object SampleCatClipGenerator {
                 drainEncoder(endOfStream = false)
             }
             drainEncoder(endOfStream = true)
-        } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            runCatching { inputSurface.release() }
             if (muxerStarted) {
                 muxerStarted = false
                 if (samplesWritten > 0) {
@@ -149,6 +156,18 @@ object SampleCatClipGenerator {
                 }
             }
             runCatching { muxer?.release() }
+            muxer = null
+        } finally {
+            if (muxerStarted) {
+                muxerStarted = false
+                if (samplesWritten > 0) {
+                    runCatching { muxer?.stop() }
+                }
+            }
+            runCatching { muxer?.release() }
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+            runCatching { inputSurface.release() }
         }
 
         Uri.fromFile(sampleFile)

@@ -130,9 +130,6 @@ fun StudioScreen(
 
     LaunchedEffect(pendingRenderAfterPermission) {
         if (pendingRenderAfterPermission) {
-            // Brief frame yield so the Activity finishes transitioning back to RESUMED after the
-            // system permission dialog closes before promoting SlowMoRenderService to foreground.
-            kotlinx.coroutines.delay(120L)
             pendingRenderAfterPermission = false
             onStartRender()
         }
@@ -1104,6 +1101,17 @@ private fun StudioEditorContent(
                             } else {
                                 preset.cuteHint
                             }
+                            val presetIcon = when (preset) {
+                                TargetFpsPreset.MATCH_SOURCE -> null
+                                TargetFpsPreset.FPS_60 -> PurrMoIcons.Pets
+                                TargetFpsPreset.FPS_120 -> PurrMoIcons.AutoAwesome
+                                TargetFpsPreset.FPS_240 -> PurrMoIcons.Bolt
+                            }
+                            val subtitleColor = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                             Surface(
                                 onClick = { onSelectTargetFps(preset) },
                                 shape = RoundedCornerShape(18.dp),
@@ -1140,17 +1148,26 @@ private fun StudioEditorContent(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = subtitleText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        if (presetIcon != null) {
+                                            Icon(
+                                                imageVector = presetIcon,
+                                                contentDescription = null,
+                                                tint = subtitleColor,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = subtitleText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = subtitleColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
