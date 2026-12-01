@@ -93,35 +93,63 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 PurrMo runs a zero-quality-loss, memory-recycled video interpolation & audio-sync pipeline directly on-device:
 
-```text
-  Input Video (Photo Picker / Share Sheet / Open With · Single-Task Routing)
-         │
-         ▼
-  PreviewHardwarePolicy (Releases Studio MediaPlayer + VPU Decoder on Render Start)
-         │
-         ▼
-  MediaExtractor + MediaCodec (Hardware Decode · Rotation-Aware · Trimmed)
-         │
-         ├──► FrameRateScheduler (Exact Source PTS · 1x Boost & Slow-Mo · Up to 240 fps)
-         │
-         ├──► Compact Base-Grid Luma ──► Multi-Core Pyramidal DIS Optical Flow
-         │    (bulk-row YUV extract)     (Single Reused FlowWorkspace · Zero GC Churn)
-         │                                       │
-         └──► Planar YUV420 (Y, U, V)            ▼
-                  │                   Upload ONLY Incoming Frame (Ping-Pong GL_R8)
-                  │                   + GL_RG32F Flow Texture ONCE per Frame Pair
-                  └──────────────────────────────┤
-                                                 ▼
-                              Headless EGL14 + GLES 3.0 Fragment Shader
-                              • Bidirectional pixel warping (t ∈ (0, 1))
-                              • Native GPU YUV420 → RGB (BT.709 HD / BT.601 SD)
-                              • Zero-copy vertex rotation directly to encoder surface
-                                                 │
-                                                 ▼
-            Resolution-First H.264 Encoder Ladder (240 → 120 → 60 → 30 fps cap)
-                                                 │
-                                                 ▼
-        SlowMoAudioMuxer (1x Passthrough or Duration-Locked Stretch · PTS-Interleaved MP4)
+```mermaid
+flowchart TD
+    subgraph intake["🐾 1. Intake &amp; Hardware Priority"]
+        A(["🎬 <b>Input Video</b><br/>Photo Picker · Share Sheet · Open With<br/>Single-Task Routing"])
+        B["🛡️ <b>PreviewHardwarePolicy</b><br/>Releases Studio MediaPlayer &amp; VPU Decoder<br/>on Render Start"]
+        C["🎞️ <b>MediaExtractor + MediaCodec</b><br/>Hardware Decode · Rotation-Aware · Trimmed"]
+        A --> B --> C
+    end
+
+    subgraph intel["✨ 2. Parallel Frame Intelligence"]
+        D["⏱️ <b>FrameRateScheduler</b><br/>Exact Source PTS · 1x Boost &amp; Slow-Mo<br/>Up to 240 fps"]
+        E["🔍 <b>Compact Base-Grid Luma</b><br/>Bulk-Row YUV Extract"]
+        F["🌊 <b>Multi-Core Pyramidal DIS Optical Flow</b><br/>Single Reused FlowWorkspace · Zero GC Churn"]
+        G["🎨 <b>Planar YUV420 (Y, U, V)</b><br/>Zero-Copy Raw Planes"]
+        H["⚡ <b>Ping-Pong GL_R8 + GL_RG32F Upload</b><br/>Upload Incoming Frame &amp; Flow ONCE per Pair"]
+        E --> F --> H
+        G --> H
+    end
+
+    subgraph gpu["🍓 3. Headless GPU Warping Core"]
+        I["✨ <b>Headless EGL14 + GLES 3.0 Fragment Shader</b><br/>• Bidirectional Pixel Warping (t in 0..1)<br/>• Native GPU YUV420 → RGB (BT.709 HD / BT.601 SD)<br/>• Zero-Copy Vertex Rotation to Encoder Surface"]
+    end
+
+    subgraph exportStage["🎀 4. Hardware-Guarded Encode &amp; Frame-Locked Export"]
+        J["🚀 <b>Resolution-First H.264 Encoder Ladder</b><br/>240 → 120 → 60 → 30 fps Hardware Cap"]
+        K["🎵 <b>SlowMoAudioMuxer</b><br/>1x Bit-Exact Passthrough or Duration-Locked Stretch<br/>PTS-Interleaved MP4"]
+        L(["💖 <b>Saved PurrMo Clip</b><br/>My Clips Gallery · Movies/PurrMo · Share Sheet"])
+        J --> K --> L
+    end
+
+    C --> D
+    C --> E
+    C --> G
+    D --> I
+    H --> I
+    I --> J
+
+    classDef milk fill:#FFEAF1,stroke:#D84B7E,stroke-width:2px,color:#361F2A
+    classDef blush fill:#FFD6E6,stroke:#C93B70,stroke-width:2px,color:#361F2A
+    classDef cream fill:#FFE7DC,stroke:#E57A57,stroke-width:2px,color:#361F2A
+    classDef berry fill:#D84B7E,stroke:#FFD6E6,stroke-width:2.5px,color:#FFF8FA
+    classDef plum fill:#8E3B63,stroke:#F9C7D3,stroke-width:2px,color:#FFF8FA
+    classDef mint fill:#E9F5DB,stroke:#5E8B48,stroke-width:2px,color:#2B4022
+
+    class A,B,C milk
+    class D,E,F blush
+    class G,H cream
+    class I berry
+    class J,K plum
+    class L mint
+
+    style intake fill:transparent,stroke:#D84B7E,stroke-width:1.5px,stroke-dasharray:5 4,color:#D84B7E
+    style intel fill:transparent,stroke:#E57A57,stroke-width:1.5px,stroke-dasharray:5 4,color:#E57A57
+    style gpu fill:transparent,stroke:#D84B7E,stroke-width:2px,color:#D84B7E
+    style exportStage fill:transparent,stroke:#5E8B48,stroke-width:1.5px,stroke-dasharray:5 4,color:#6EA056
+
+    linkStyle default stroke:#E06D97,stroke-width:2px
 ```
 
 Key GPU, Codec & Android Lifecycle engineering details baked in:
