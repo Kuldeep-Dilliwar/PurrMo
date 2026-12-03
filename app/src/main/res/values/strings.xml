@@ -11,8 +11,8 @@
     <!-- About & Open Source Licenses -->
     <string name="about_sheet_title">About PurrMo</string>
     <string name="about_sheet_subtitle">100% Offline · Zero Tracking · GNU GPL v3.0</string>
-    <string name="about_engine_badge">Pure Kotlin Optical Flow + Native Android GLES 3.0</string>
-    <string name="about_engine_note">Built without FFmpeg, OpenCV, or network permissions — all video decoding, encoding, muxing, and GPU warping run strictly on-device via Android platform APIs. Copyright © 2026 Kuldeep Dilliwar.</string>
+    <string name="about_engine_badge">Pure Kotlin Zero-Copy GPU · GLES 3.0 Optical Flow</string>
+    <string name="about_engine_note">Built without FFmpeg, OpenCV, NDK bloat, or network permissions — all video decoding, optical flow, GPU warping, encoding, and muxing run 100% on-device via Android platform APIs. Copyright © 2026 Kuldeep Dilliwar.</string>
     <string name="about_section_fonts">Bundled Fonts (SIL OFL 1.1)</string>
     <string name="about_section_libraries">Runtime Libraries &amp; Icons (Apache 2.0)</string>
     <string name="about_section_full_texts">Full License Texts</string>
@@ -21,7 +21,7 @@
     <string name="about_sheet_done">Purr-fect!</string>
 
     <!-- Hero / Picker -->
-    <string name="hero_badge_engine">GLES 3.0 Optical Flow</string>
+    <string name="hero_badge_engine">Zero-Copy GPU · GLES 3.0</string>
     <string name="hero_title">Make Every Moment Purr in Slow Motion</string>
     <string name="hero_subtitle">Bidirectional GPU pixel warping synthesizes dreamy intermediate frames between every beat.</string>
     <string name="action_pick_video">Pick a Video</string>
@@ -43,6 +43,7 @@
     <string name="fps_chip_cap_hint">Cap %1$d</string>
     <string name="hw_pill_checking">Checking Purr Engine…</string>
     <string name="hw_pill_checking_sub">Probing hardware encoder &amp; GPU capabilities</string>
+    <string name="hw_pill_zero_copy_title">Zero-Copy GPU · Hardware Accelerated</string>
     <string name="hw_pill_hardware_title">Hardware Accelerated</string>
     <string name="hw_pill_software_title">Software Accelerated</string>
     <string name="hw_pill_hybrid_sw_encoder_title">GPU Warp · Software Encoder</string>
@@ -51,13 +52,17 @@
     <string name="cd_hardware_info">View phone hardware acceleration and max FPS details</string>
     <string name="hw_sheet_title">Your Phone\'s Purr Engine</string>
     <string name="hw_card_encoder_title">H.264 Video Encoder</string>
-    <string name="hw_card_gpu_title">GPU Warp &amp; Flow</string>
+    <string name="hw_card_gpu_title">GPU Optical Flow &amp; Warp</string>
     <string name="hw_badge_hardware">Hardware</string>
     <string name="hw_badge_software">Software</string>
+    <string name="hw_badge_zero_copy_gpu">Zero-Copy GPU</string>
     <string name="hw_badge_hardware_gpu">Hardware GPU</string>
     <string name="hw_badge_software_gpu">Software GPU</string>
     <string name="hw_card_encoder_max_res">Max %1$d×%2$d</string>
+    <string name="hw_card_gpu_zero_copy_sub">100% On-GPU Flow &amp; Warp</string>
     <string name="hw_card_cpu_cores">%1$d-Core Optical Flow</string>
+    <string name="hw_card_gles_zero_copy_fp16">GLES 3.0 · Zero-Copy FP16</string>
+    <string name="hw_card_gles_zero_copy_rgba8">GLES 3.0 · Zero-Copy RGBA8</string>
     <string name="hw_card_gles_label">OpenGL ES 3.0</string>
     <string name="hw_table_title">Max Supported FPS by Resolution</string>
     <string name="hw_table_current_badge">Current</string>
@@ -89,7 +94,7 @@
 
     <!-- Rendering Sheet & Background Notifications -->
     <string name="render_title">Weaving Silky Frames…</string>
-    <string name="render_subtitle">Computing dense optical flow &amp; GLES 3.0 bidirectional warp</string>
+    <string name="render_subtitle">100% on-GPU Zero-Copy optical flow &amp; bidirectional warp</string>
     <string name="render_background_hint">Safe to switch apps or lock your screen — PurrMo will meow when it\'s ready!</string>
     <string name="action_run_in_background">Hide &amp; Run in Background</string>
     <string name="action_cancel_render">Cancel Render</string>

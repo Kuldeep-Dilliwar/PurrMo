@@ -10,7 +10,7 @@
 [![Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-F9C7D3?style=for-the-badge&logo=android&logoColor=361F2A&labelColor=D84B7E)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4-FFD8E6?style=for-the-badge&logo=kotlin&logoColor=361F2A&labelColor=8E5B72)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-FFE0D4?style=for-the-badge&logo=jetpackcompose&logoColor=361F2A&labelColor=E57A57)](https://developer.android.com/compose)
-[![OpenGL ES 3.0](https://img.shields.io/badge/GPU-OpenGL%20ES%203.0-FDE4EC?style=for-the-badge&logo=opengl&logoColor=361F2A&labelColor=D84B7E)](https://www.khronos.org/opengles/)
+[![OpenGL ES 3.0 Zero-Copy](https://img.shields.io/badge/Zero--Copy%20GPU-OpenGL%20ES%203.0-FDE4EC?style=for-the-badge&logo=opengl&logoColor=361F2A&labelColor=D84B7E)](https://www.khronos.org/opengles/)
 [![Up to 240 FPS](https://img.shields.io/badge/Output-Up%20to%20240%20FPS-FFD8E6?style=for-the-badge&logo=android&logoColor=361F2A&labelColor=D84B7E)](../../releases/latest)
 [![Lightweight APK](https://img.shields.io/badge/APK-~9%20MB-E9F5DB?style=for-the-badge&logo=android&logoColor=2B4022&labelColor=5E8B48)](../../releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-F9C7D3?style=for-the-badge&logo=gnu&logoColor=361F2A&labelColor=8E5B72)](LICENSE)
@@ -37,24 +37,24 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ## What's New
 
+- **100% Pure GPU Zero-Copy Pipeline (`ZeroCopyGpuEngine`)**: Decodes hardware video frames directly onto a `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES` backed by `HardwareBuffer`) and runs full-res Ping-Pong ingestion, multi-scale `GL_R8` luma pyramids, parallel coarse-to-fine GPU Lucas-Kanade optical flow (`RG16F` with automatic `RGBA8` fallback), luma-guided bilateral smoothing, and occlusion-aware bidirectional warping **100% inside GPU memory** straight to the H.264 encoder Surface — **zero CPU pixel copies**, zero NDK bloat, and automatic fallback to our proven CPU/GLES path on legacy devices!
 - **240 fps (*Zoomies*) & Frame-Locked Audio Sync**: Boost clips up to `240 fps` with a resolution-first hardware encoder ladder (`240 → 120 → 60 → 30 fps`), bit-exact 1× original audio passthrough, and duration-locked slow-mo soundtrack stretching.
-- **"Your Phone's Purr Engine" Hardware Inspector**: Live tappable **Hardware / Software Accelerated** status pill right beneath the FPS presets, gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS buttons above your device's limit, and a full **720p / 1080p / 4K Max FPS** breakdown sheet.
+- **"Your Phone's Purr Engine" Zero-Copy Hardware Inspector**: Live tappable **Zero-Copy GPU · Hardware Accelerated** status pill right beneath the FPS presets, GPU FP16/RGBA8 precision badge, gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS buttons above your device's limit, and a full **720p / 1080p / 4K Max FPS** breakdown sheet.
 - **Render Hardware Priority (Zero Preview Contention)**: Automatically releases the Studio preview `MediaPlayer` and hardware video decoder the instant rendering starts — dedicating 100% of your phone's VPU, GPU, and audio resources to rendering, and keeping the preview gently paused on a crisp still frame until tapped when minimized.
 - **Single-Window Recent Apps (`singleTask`)**: Locked to one clean PurrMo card in Android's Recent Apps across Home, Share Sheet, Open With, and Notifications — reusing your open window and jumping straight to newly shared or finished clips without duplicate windows.
-- **Zero-Delay 0%–100% Progress & Theme-Matched FPS Icons**: Removed artificial startup and completion delays so renders begin immediately and jump straight to your finished Result Card at 100%, with crisp theme-tinted monochrome vector icons on every FPS button.
-- **Production & Google Play Hardening**: Play-compliant `mediaProcessing|shortService` Foreground Service (zero `dataSync`), private on-device Auto Backup exclusions, strictly scoped `FileProvider` sharing, canonical path confinement, persisted Velvet Berry dark mode, branded Strawberry Milk launch theme, plus full [`PRIVACY.md`](PRIVACY.md), [`SECURITY.md`](SECURITY.md), and [`CONTRIBUTING.md`](CONTRIBUTING.md) docs.
+- **Production & Google Play Hardening**: Play-compliant `mediaProcessing|shortService` Foreground Service (zero `dataSync`), private on-device Auto Backup exclusions, strictly scoped `FileProvider` sharing, canonical path confinement, persisted Velvet Berry dark mode, branded Strawberry Milk launch theme, plus full [`PRIVACY.md`](PRIVACY.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and in-app Open-Source Licenses.
 
 ---
 
 ## Features
 
-- **Real GPU Optical-Flow Frame Interpolation**: Synthesizes brand-new intermediate frames instead of choppy frame duplication — supporting both **1× FPS Boost** (`30 → 60 / 120 / 240 fps` at normal playback speed) and **High-FPS Slow Motion** (`0.5x`, `0.25x`, `0.125x`).
+- **100% Pure GPU Zero-Copy Optical-Flow Frame Interpolation**: Synthesizes brand-new intermediate frames completely inside GPU memory (`MediaCodec` Surface → `GL_TEXTURE_EXTERNAL_OES` → GPU Optical Flow & Bidirectional Warp → `MediaCodec` Encoder Surface) with zero CPU pixel copies — supporting both **1× FPS Boost** (`30 → 60 / 120 / 240 fps` at normal playback speed) and **High-FPS Slow Motion** (`0.5x`, `0.25x`, `0.125x`).
 - **Up to 240 fps (*Zoomies*) with Resolution-First Hardware Guard**:
   - Choose **Match** (native FPS), **60 fps** (*Silky*), **120 fps** (*Purr*), or **240 fps** (*Zoomies*) with theme-matched monochrome vector icons beside every preset.
   - Prioritizes crisp native resolution first and automatically steps down a resolution-first hardware encoder FPS ladder (`240 → 120 → 60 → 30 fps`) if a phone's H.264 encoder cannot sustain 240 fps at 1080p/4K — showing a friendly hardware-cap note on the Result Card when capped.
-- **Cute Hardware & Acceleration Inspector ("Your Phone's Purr Engine")**:
-  - Live tappable **Hardware / Software Acceleration Status Pill** right beneath the FPS presets showing your phone's real max FPS for your current video resolution, plus gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS presets above your phone's hardware limit.
-  - Tapping the pill opens **Your Phone's Purr Engine**, a friendly sheet showing whether H.264 video encoding and OpenGL ES 3.0 GPU warping are **Hardware** or **Software Accelerated**, your exact GPU & codec names, CPU optical-flow core count, and a real **720p / 1080p / 4K Max FPS Table** synced to your selected Output Quality.
+- **Cute Hardware & Zero-Copy Inspector ("Your Phone's Purr Engine")**:
+  - Live tappable **Zero-Copy GPU · Hardware Accelerated** status pill right beneath the FPS presets showing your phone's real max FPS for your current video resolution, plus gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS presets above your phone's hardware limit.
+  - Tapping the pill opens **Your Phone's Purr Engine**, a friendly sheet showing whether H.264 video encoding and OpenGL ES 3.0 optical flow/warping run in **Zero-Copy GPU (FP16 / RGBA8)**, **Hardware**, or **Software** mode, your exact GPU & codec names, and a real **720p / 1080p / 4K Max FPS Table** synced to your selected Output Quality.
 - **Render Hardware Priority (Zero Preview Contention)**:
   - Immediately stops and releases the Studio preview `MediaPlayer` and hardware video decoder as soon as rendering starts so your phone's video decoder, GPU warper, and encoder run at maximum speed with zero background audio or VPU contention.
   - When you tap **Hide & Run in Background** to trim or queue another clip, the preview stays paused on a crisp still frame with a **Tap to play** button — keeping the hardware decoder freed until you choose to play — and automatically resumes straight into your finished PurrMo Result once rendering completes.
@@ -89,31 +89,29 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ---
 
-## Under the Hood: Turbo Optical-Flow + OpenGL ES 3.0 Engine
+## Under the Hood: 100% Pure GPU Zero-Copy Optical-Flow Engine
 
-PurrMo runs a zero-quality-loss, memory-recycled video interpolation & audio-sync pipeline directly on-device:
+PurrMo runs a true **Zero-Copy GPU** video interpolation & frame-locked audio pipeline directly on-device — keeping full-resolution frames inside Android `HardwareBuffer` / GPU memory from decode through optical flow, warping, and H.264 encode (with zero NDK `.so` bloat and automatic fallback on vintage devices):
 
 ```mermaid
 flowchart TD
-    subgraph intake["🐾 1. Intake &amp; Hardware Priority"]
+    subgraph intake["🐾 1. Zero-Copy Intake &amp; Hardware Priority"]
         A(["🎬 <b>Input Video</b><br/>Photo Picker · Share Sheet · Open With<br/>Single-Task Routing"])
         B["🛡️ <b>PreviewHardwarePolicy</b><br/>Releases Studio MediaPlayer &amp; VPU Decoder<br/>on Render Start"]
-        C["🎞️ <b>MediaExtractor + MediaCodec</b><br/>Hardware Decode · Rotation-Aware · Trimmed"]
+        C["🎞️ <b>Hardware MediaCodec → SurfaceTexture</b><br/>Direct HardwareBuffer Decode (0 CPU Copies)<br/>Rotation-Deduplicated OES External Texture"]
         A --> B --> C
     end
 
-    subgraph intel["✨ 2. Parallel Frame Intelligence"]
+    subgraph gpuFlow["✨ 2. On-GPU Zero-Copy Optical Flow (GLES 3.0)"]
         D["⏱️ <b>FrameRateScheduler</b><br/>Exact Source PTS · 1x Boost &amp; Slow-Mo<br/>Up to 240 fps"]
-        E["🔍 <b>Compact Base-Grid Luma</b><br/>Bulk-Row YUV Extract"]
-        F["🌊 <b>Multi-Core Pyramidal DIS Optical Flow</b><br/>Single Reused FlowWorkspace · Zero GC Churn"]
-        G["🎨 <b>Planar YUV420 (Y, U, V)</b><br/>Zero-Copy Raw Planes"]
-        H["⚡ <b>Ping-Pong GL_R8 + GL_RG32F Upload</b><br/>Upload Incoming Frame &amp; Flow ONCE per Pair"]
-        E --> F --> H
-        G --> H
+        E["⚡ <b>Ping-Pong Full-Res RGBA8 FBOs</b><br/>O(1) Slot Swap · Zero CPU RAM Touch"]
+        F["🔍 <b>On-GPU Multi-Scale GL_R8 Luma Pyramid</b><br/>BT.709 / BT.601 Luma Extract + 2× Box Downsample"]
+        G["🌊 <b>Parallel GPU Lucas-Kanade Flow</b><br/>Coarse-to-Fine 5×5 Symmetric Gauss-Newton<br/>RG16F Half-Float (Auto RGBA8 Fallback) + Bilateral Smooth"]
+        E --> F --> G
     end
 
-    subgraph gpu["🍓 3. Headless GPU Warping Core"]
-        I["✨ <b>Headless EGL14 + GLES 3.0 Fragment Shader</b><br/>• Bidirectional Pixel Warping (t in 0..1)<br/>• Native GPU YUV420 → RGB (BT.709 HD / BT.601 SD)<br/>• Zero-Copy Vertex Rotation to Encoder Surface"]
+    subgraph gpuWarp["🍓 3. Headless GPU Bidirectional Warping Core"]
+        I["✨ <b>Headless EGL14 + GLES 3.0 Warp Shader</b><br/>• Occlusion-Aware Bidirectional Pixel Warping (t in 0..1)<br/>• Full-Res Ping-Pong RGBA8 + Finely Smoothed GPU Flow<br/>• Direct EGL Swap to Hardware Encoder Surface"]
     end
 
     subgraph exportStage["🎀 4. Hardware-Guarded Encode &amp; Frame-Locked Export"]
@@ -125,9 +123,9 @@ flowchart TD
 
     C --> D
     C --> E
-    C --> G
     D --> I
-    H --> I
+    E --> I
+    G --> I
     I --> J
 
     classDef milk fill:#FFEAF1,stroke:#D84B7E,stroke-width:2px,color:#361F2A
@@ -138,28 +136,27 @@ flowchart TD
     classDef mint fill:#E9F5DB,stroke:#5E8B48,stroke-width:2px,color:#2B4022
 
     class A,B,C milk
-    class D,E,F blush
-    class G,H cream
+    class D,F,G blush
+    class E cream
     class I berry
     class J,K plum
     class L mint
 
     style intake fill:transparent,stroke:#D84B7E,stroke-width:1.5px,stroke-dasharray:5 4,color:#D84B7E
-    style intel fill:transparent,stroke:#E57A57,stroke-width:1.5px,stroke-dasharray:5 4,color:#E57A57
-    style gpu fill:transparent,stroke:#D84B7E,stroke-width:2px,color:#D84B7E
+    style gpuFlow fill:transparent,stroke:#E57A57,stroke-width:1.5px,stroke-dasharray:5 4,color:#E57A57
+    style gpuWarp fill:transparent,stroke:#D84B7E,stroke-width:2px,color:#D84B7E
     style exportStage fill:transparent,stroke:#5E8B48,stroke-width:1.5px,stroke-dasharray:5 4,color:#6EA056
 
     linkStyle default stroke:#E06D97,stroke-width:2px
 ```
 
 Key GPU, Codec & Android Lifecycle engineering details baked in:
-- **GPU Planar YUV420 + O(1) Ping-Pong Texture Swapping**: Uploads raw `GL_R8` luma/chroma planes via `glTexSubImage2D` and flips texture slot indices in O(1) — cutting CPU→GPU upload bandwidth by **5.3×** at 1080p while keeping exact ITU-R **BT.709** (HD) / **BT.601** (SD) color accuracy.
-- **Single Reused `FlowWorkspace` + O(1) Integral-Image Structure Tensors**: Pre-allocates all pyramid buffers once per render to eliminate per-frame heap churn and GC pauses.
-- **Real On-Device Hardware Probing (`DeviceHardwareInspector`)**: Queries `MediaCodecList` + `VideoCapabilities` (including Android 10+ `isHardwareAccelerated` / `isSoftwareOnly` flags) and performs a lightweight 1×1 headless `EGL14`/`GLES30` `GL_RENDERER` probe once off-thread to power live 720p/1080p/4K FPS caps and HW/SW badges.
+- **100% Pure GPU Zero-Copy Path (`ZeroCopyGpuEngine`)**: Decodes hardware video directly into `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`) backed by Android `HardwareBuffer` — eliminating `ImageReader`/`ByteBuffer` CPU copies and `glTexSubImage2D` uploads altogether. Every full-res frame, luma pyramid level, optical-flow iteration, bilateral smooth pass, and warped output frame stays strictly inside GPU VRAM from decoder Surface to H.264 encoder Surface.
+- **GLES 3.0 Compatibility & Automatic Safe Fallback**: Probes `GL_RG16F` FBO completeness at runtime (falling back seamlessly to core-guaranteed packed `GL_RGBA8` flow when `GL_EXT_color_buffer_half_float` is absent), deduplicates OEM `SurfaceTexture` rotation matrices (`SurfaceTransformHelper`), and retains our proven planar YUV420 + multi-core `DenseOpticalFlow` + `EglWarpingRenderer` pipeline as an automatic fallback if any exotic software codec declines Surface decoding.
+- **Real On-Device Hardware Probing (`DeviceHardwareInspector`)**: Queries `MediaCodecList` + `VideoCapabilities` (including Android 10+ `isHardwareAccelerated` / `isSoftwareOnly` flags) and performs a lightweight 1×1 headless `EGL14`/`GLES30` `GL_RENDERER` & `GL_EXTENSIONS` probe once off-thread to power live Zero-Copy GPU badges, FP16/RGBA8 precision indicators, and 720p/1080p/4K FPS caps.
 - **Uncontested VPU/GPU Render Priority (`PreviewHardwarePolicy`)**: Deterministically detaches and releases the Studio `MediaPlayer` + `TextureView` surface whenever rendering is active (and keeps it released while minimized until tapped), avoiding concurrent hardware decoder bottlenecks on mid-range SoCs.
 - **Exact PTS Scheduling & Frame-Locked Audio Muxing**: `FrameRateScheduler` maps variable-frame-rate input timestamps directly to target 60 / 120 / 240 fps slots, while `SlowMoAudioMuxer` anchors passthrough or stretched AAC packets to `videoOriginPtsUs` / `actualVideoDurationUs` and interleaves both tracks in ascending PTS order.
-- **Strict GLES 3.0, MP4 Muxer & Single-Task Hygiene**: Uses `GL_UNPACK_ALIGNMENT = 1`, `GL_NEAREST` on `GL_RG32F` (with automatic packed `RGBA8` fallback on exotic GPUs), keyframe-gated 0-based MP4 muxing finalized cleanly before encoder teardown, and `singleTask` + `documentLaunchMode="never"` + `maxRecents="1"` with consumed-intent cleanup.
-- **Cooperative Cancellation**: Pressing **Cancel Render** safely stops the render thread, releases EGL/MediaCodec surfaces, and deletes partial temporary files.
+- **Cooperative Cancellation & Clean Teardown**: Pressing **Cancel Render** safely stops the render thread, releases the decoder before tearing down `SurfaceTexture`/`EGL14` resources, and deletes partial temporary files.
 
 ---
 
@@ -169,7 +166,7 @@ Key GPU, Codec & Android Lifecycle engineering details baked in:
 | --- | --- |
 | **UI & Design** | Kotlin, Jetpack Compose, Material 3, Adaptive `NavigationBar` / `NavigationRail`, Edge-to-Edge Insets |
 | **Typography & Lightweight Media** | Bundled WebP Cat Art & Google Fonts (`Fredoka` + `Quicksand`), Theme-Matched `PurrMoIcons` Vector Registry, Native `MediaPlayer` + `TextureView` with `PreviewHardwarePolicy`, LRU-Cached `LocalThumbnailImage` |
-| **Video, Audio & GPU Engine** | `MediaExtractor`, `MediaCodec`, `MediaMuxer`, `EGL14`, `GLES30` (`#version 300 es`), Multi-Core Pyramidal DIS Optical Flow, `FrameRateScheduler`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
+| **Video, Audio & Zero-Copy GPU Engine** | `MediaExtractor`, `MediaCodec` Surface-to-Surface, `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`), `EGL14`, `GLES30` (`#version 300 es`), `ZeroCopyGpuEngine` (On-GPU Pyramidal Lucas-Kanade Flow + Bidirectional Warp), `FrameRateScheduler`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
 | **Persistence, Background & Export** | Room Database (KSP), `mediaProcessing` Foreground Service + Priority Queue, Single-Task Share/Open-With Routing, Scoped `MediaStore` (`Movies/PurrMo`), `FileProvider` Share Sheet |
 
 ---
@@ -180,8 +177,9 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **9 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **10 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
+  - `ZeroCopyGpuConfigTest`
   - `OutputResolutionHelperTest`
   - `RenderQueueOperationsTest`
   - `SharedVideoIntentParserTest`
@@ -220,9 +218,10 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 9 PurrMo unit test suites
+# Run all 10 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
+  --tests "com.example.ZeroCopyGpuConfigTest" \
   --tests "com.example.OutputResolutionHelperTest" \
   --tests "com.example.RenderQueueOperationsTest" \
   --tests "com.example.SharedVideoIntentParserTest" \

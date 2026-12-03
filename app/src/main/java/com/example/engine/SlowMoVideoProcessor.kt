@@ -23,17 +23,19 @@ import kotlin.math.roundToInt
 /**
  * Full end-to-end Android optical-flow + OpenGL ES 3.0 bidirectional warping slow-motion processor.
  *
- * Turbo zero-quality-loss pipeline:
- * 1. Decodes trimmed video frames via MediaExtractor + MediaCodec (`COLOR_FormatYUV420Flexible`).
+ * Primary 100% Pure GPU Zero-Copy pipeline:
+ * 1. Decodes trimmed video frames via MediaExtractor + MediaCodec directly onto a GPU
+ *    `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES` backed by `HardwareBuffer`) — zero CPU frame copies.
  * 2. Preserves native resolution (or chosen [OutputQualityPreset]) guarded by the device's real
  *    hardware H.264 `VideoCapabilities` so 1080p/4K videos keep crisp quality without crashing.
- * 3. Bulk-copies raw planar `Y`, `U`, `V` bytes (zero CPU YUV→RGB math, zero per-pixel JNI calls)
- *    and simultaneously samples the compact `baseW × baseH` luma grid for optical flow.
- * 4. Reuses ONE pre-allocated [FlowWorkspace] across the entire video (zero per-frame heap churn).
- * 5. Ping-pong uploads ONLY the 1 new YUV420 frame + RG32F flow into headless [EglWarpingRenderer]
- *    (`glTexSubImage2D`) and GPU-warps `numIntermediate = (1/factor)-1` frames directly into the
- *    hardware H.264 encoder Surface with BT.709/BT.601 color accuracy.
- * 6. Optionally time-stretches trimmed audio PCM and muxes into the final MP4.
+ * 3. Runs Ping-Pong full-res upright RGBA8 FBO ingestion, multi-scale `GL_R8` luma pyramid
+ *    construction, coarse-to-fine GPU Lucas-Kanade optical flow (`RG16F` or `RGBA8`), luma-guided
+ *    bilateral smoothing, and occlusion-aware bidirectional warping 100% on GPU inside
+ *    [ZeroCopyGpuEngine], outputting directly into the hardware H.264 encoder Surface.
+ * 4. Automatically falls back to the proven planar YUV420 ByteBuffer + multi-core
+ *    [DenseOpticalFlow] + [EglWarpingRenderer] path if any vintage or software codec rejects
+ *    `SurfaceTexture` decoding.
+ * 5. Optionally time-stretches trimmed audio PCM and muxes into the final MP4.
  */
 object SlowMoVideoProcessor {
 
@@ -71,6 +73,7 @@ object SlowMoVideoProcessor {
                 var decoder: MediaCodec? = null
                 var encoder: MediaCodec? = null
                 var muxer: MediaMuxer? = null
+                var zeroCopyEngine: ZeroCopyGpuEngine? = null
                 var renderer: EglWarpingRenderer? = null
                 var muxerStarted = false
                 var muxerSamplesWritten = 0
@@ -164,31 +167,60 @@ object SlowMoVideoProcessor {
                         includeAudioStage = willIncludeAudio,
                     )
 
-                    // Configure decoder for flexible YUV420 output + background transcoding priority
-                    inFormat.setInteger(
-                        MediaFormat.KEY_COLOR_FORMAT,
-                        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
-                    )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        runCatching { inFormat.setInteger(MediaFormat.KEY_PRIORITY, 1) }
-                    }
-                    decoder = MediaCodec.createDecoderByType(mime).apply {
-                        configure(inFormat, null, null, 0)
-                        start()
-                    }
-
                     val encoderInputSurface = encoder.createInputSurface()
                     encoder.start()
 
-                    renderer = EglWarpingRenderer(
-                        encoderSurface = encoderInputSurface,
-                        srcWidth = workWidth,
-                        srcHeight = workHeight,
-                        targetWidth = targetWidth,
-                        targetHeight = targetHeight,
-                        rotationDegrees = rotation,
-                        useBt709 = useBt709,
-                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        runCatching { inFormat.setInteger(MediaFormat.KEY_PRIORITY, 1) }
+                    }
+
+                    // Primary path: 100% Pure GPU Zero-Copy (MediaCodec Surface → OES → GPU Flow & Warp → Encoder Surface)
+                    val zeroCopyInitialized = runCatching {
+                        val engine = ZeroCopyGpuEngine(
+                            encoderSurface = encoderInputSurface,
+                            targetWidth = targetWidth,
+                            targetHeight = targetHeight,
+                            containerRotationDegrees = rotation,
+                            useBt709 = useBt709,
+                            smoothnessPreset = smoothnessPreset,
+                        )
+                        zeroCopyEngine = engine
+                        decoder = MediaCodec.createDecoderByType(mime).apply {
+                            configure(inFormat, engine.decodeSurface, null, 0)
+                            start()
+                        }
+                        true
+                    }.onFailure { err ->
+                        Log.w(TAG, "Zero-Copy GPU init unavailable on this device/clip; falling back to YUV420 + GLES warp", err)
+                        runCatching { decoder?.stop() }
+                        runCatching { decoder?.release() }
+                        decoder = null
+                        runCatching { zeroCopyEngine?.release() }
+                        zeroCopyEngine = null
+                    }.getOrDefault(false)
+
+                    // Automatic safe fallback: ByteBuffer planar YUV420 + multi-core DenseOpticalFlow + EglWarpingRenderer
+                    if (!zeroCopyInitialized) {
+                        inFormat.setInteger(
+                            MediaFormat.KEY_COLOR_FORMAT,
+                            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+                        )
+                        decoder = MediaCodec.createDecoderByType(mime).apply {
+                            configure(inFormat, null, null, 0)
+                            start()
+                        }
+                        renderer = EglWarpingRenderer(
+                            encoderSurface = encoderInputSurface,
+                            srcWidth = workWidth,
+                            srcHeight = workHeight,
+                            targetWidth = targetWidth,
+                            targetHeight = targetHeight,
+                            rotationDegrees = rotation,
+                            useBt709 = useBt709,
+                        )
+                    }
+
+                    val activeDecoder = checkNotNull(decoder) { "Video decoder failed to initialize." }
 
                     var muxerTrackIdx = -1
                     var muxerOutputFormat: MediaFormat? = null
@@ -271,20 +303,33 @@ object SlowMoVideoProcessor {
                         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     }
 
-                    // Single reused optical-flow workspace & compact base-grid luma buffers (zero churn!)
-                    val flowWorkspace = FlowWorkspace(workWidth, workHeight, smoothnessPreset)
-                    val baseW = flowWorkspace.baseW
-                    val baseH = flowWorkspace.baseH
-                    var prevBaseGray = FloatArray(baseW * baseH)
-                    var currBaseGray = FloatArray(baseW * baseH)
-
-                    // Single reusable planar YUV420 staging buffers (2.6x smaller than RGBA!)
-                    val yuvExtractor = FastPlanarYuvExtractor(
-                        dstW = workWidth,
-                        dstH = workHeight,
-                        baseGrayW = baseW,
-                        baseGrayH = baseH,
-                    )
+                    // Only allocate CPU YUV/flow staging buffers when using the fallback path!
+                    // In 100% Pure GPU Zero-Copy mode, zero bytes of video pixels touch CPU RAM.
+                    val fallbackFlowWorkspace = if (zeroCopyEngine == null) {
+                        FlowWorkspace(workWidth, workHeight, smoothnessPreset)
+                    } else {
+                        null
+                    }
+                    var prevBaseGray = if (fallbackFlowWorkspace != null) {
+                        FloatArray(fallbackFlowWorkspace.baseW * fallbackFlowWorkspace.baseH)
+                    } else {
+                        FloatArray(0)
+                    }
+                    var currBaseGray = if (fallbackFlowWorkspace != null) {
+                        FloatArray(fallbackFlowWorkspace.baseW * fallbackFlowWorkspace.baseH)
+                    } else {
+                        FloatArray(0)
+                    }
+                    val yuvExtractor = if (fallbackFlowWorkspace != null) {
+                        FastPlanarYuvExtractor(
+                            dstW = workWidth,
+                            dstH = workHeight,
+                            baseGrayW = fallbackFlowWorkspace.baseW,
+                            baseGrayH = fallbackFlowWorkspace.baseH,
+                        )
+                    } else {
+                        null
+                    }
 
                     var hasPrevFrame = false
                     var firstVideoSrcPtsUs = -1L
@@ -302,6 +347,11 @@ object SlowMoVideoProcessor {
                     } else {
                         speedPreset.label
                     }
+                    val engineWarmupLabel = if (zeroCopyEngine != null) {
+                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps Zero-Copy GPU…"
+                    } else {
+                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps GLES 3.0 engine…"
+                    }
 
                     onProgress(
                         RenderProgress(
@@ -309,7 +359,7 @@ object SlowMoVideoProcessor {
                             currentSourceFrame = 0,
                             estimatedSourceFrames = estimatedSourceFrames,
                             generatedOutputFrames = 0,
-                            stageLabel = "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps GLES 3.0 engine…",
+                            stageLabel = engineWarmupLabel,
                             elapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(0L),
                             estimatedRemainingMs = null,
                         ),
@@ -322,55 +372,48 @@ object SlowMoVideoProcessor {
 
                         // Feed compressed input packets into MediaCodec decoder
                         if (!inputDone) {
-                            val inIndex = decoder.dequeueInputBuffer(10_000L)
+                            val inIndex = activeDecoder.dequeueInputBuffer(10_000L)
                             if (inIndex >= 0) {
-                                val inBuffer = decoder.getInputBuffer(inIndex)!!
+                                val inBuffer = activeDecoder.getInputBuffer(inIndex)!!
                                 val sampleSize = extractor.readSampleData(inBuffer, 0)
                                 val sampleTimeUs = extractor.sampleTime
                                 if (sampleSize < 0 || sampleTimeUs > endUs + 500_000L) {
-                                    decoder.queueInputBuffer(
+                                    activeDecoder.queueInputBuffer(
                                         inIndex, 0, 0, 0L,
                                         MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                                     )
                                     inputDone = true
                                 } else {
-                                    decoder.queueInputBuffer(inIndex, 0, sampleSize, sampleTimeUs, 0)
+                                    activeDecoder.queueInputBuffer(inIndex, 0, sampleSize, sampleTimeUs, 0)
                                     extractor.advance()
                                 }
                             }
                         }
 
-                        // Retrieve decoded YUV frames
-                        val outIndex = decoder.dequeueOutputBuffer(decInfo, 10_000L)
+                        // Retrieve decoded frames
+                        val outIndex = activeDecoder.dequeueOutputBuffer(decInfo, 10_000L)
                         if (outIndex >= 0) {
                             val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                             val ptsUs = decInfo.presentationTimeUs
+                            val inTrimRange = decInfo.size > 0 && ptsUs >= startUs - 5_000L && ptsUs <= endUs + 5_000L
+                            val activeZeroCopy = zeroCopyEngine
 
-                            if (decInfo.size > 0 && ptsUs >= startUs - 5_000L && ptsUs <= endUs + 5_000L) {
-                                val image = decoder.getOutputImage(outIndex)
-                                if (image != null) {
-                                    try {
-                                        yuvExtractor.extractInto(image, currBaseGray)
-                                    } finally {
-                                        image.close()
-                                    }
+                            if (activeZeroCopy != null) {
+                                if (inTrimRange) {
+                                    // Render directly into GPU HardwareBuffer/SurfaceTexture (0 CPU copies!)
+                                    activeDecoder.releaseOutputBuffer(outIndex, true)
 
                                     if (!hasPrevFrame) {
                                         firstVideoSrcPtsUs = ptsUs
                                         lastVideoSrcPtsUs = ptsUs
                                         val firstFrame = frameScheduler.onFirstSourceFrame(ptsUs)
-                                        renderer.uploadFirstFrame(
-                                            yBuf = yuvExtractor.yDirectBuf,
-                                            uBuf = yuvExtractor.uDirectBuf,
-                                            vBuf = yuvExtractor.vDirectBuf,
+                                        activeZeroCopy.ingestFirstFrame()
+                                        activeZeroCopy.renderFrameToEncoder(
+                                            t = firstFrame.t,
+                                            presentationTimeUs = firstFrame.presentationTimeUs,
                                         )
-                                        renderer.renderFrame(firstFrame.t, firstFrame.presentationTimeUs)
                                         outputFrameCount++
                                         drainEncoder(endOfStream = false)
-
-                                        val tmpGray = prevBaseGray
-                                        prevBaseGray = currBaseGray
-                                        currBaseGray = tmpGray
                                         hasPrevFrame = true
                                         sourceFramesProcessed = 1
                                     } else {
@@ -380,41 +423,19 @@ object SlowMoVideoProcessor {
                                         }
 
                                         val scheduledFrames = frameScheduler.onNextSourceFrame(ptsUs)
+                                        val needsFlow = FrameRateScheduler.requiresOpticalFlow(scheduledFrames)
 
-                                        // 1. Only run multi-core DIS optical flow if this interval has interpolated frames
-                                        val flowField = if (FrameRateScheduler.requiresOpticalFlow(scheduledFrames)) {
-                                            DenseOpticalFlow.computeFlow(
-                                                prevGray = prevBaseGray,
-                                                currGray = currBaseGray,
-                                                frameWidth = workWidth,
-                                                frameHeight = workHeight,
-                                                preset = smoothnessPreset,
-                                                workspace = flowWorkspace,
-                                            )
-                                        } else {
-                                            zeroFlowField
-                                        }
+                                        activeZeroCopy.ingestNextFrameAndComputeFlow(computeFlow = needsFlow)
 
-                                        // 2. Ping-pong upload ONLY the 1 new YUV frame + flow ONCE outside loop
-                                        renderer.advanceAndUploadNextFrame(
-                                            yBuf = yuvExtractor.yDirectBuf,
-                                            uBuf = yuvExtractor.uDirectBuf,
-                                            vBuf = yuvExtractor.vDirectBuf,
-                                            flowField = flowField,
-                                        )
-
-                                        // 3. GPU-warp every scheduled frame for this exact interval (Slow-Mo & FPS Boost!)
                                         for (scheduled in scheduledFrames) {
                                             if (isCancelled.get()) throw RenderCancelledException()
-                                            renderer.renderFrame(scheduled.t, scheduled.presentationTimeUs)
+                                            activeZeroCopy.renderFrameToEncoder(
+                                                t = scheduled.t,
+                                                presentationTimeUs = scheduled.presentationTimeUs,
+                                            )
                                             outputFrameCount++
                                             drainEncoder(endOfStream = false)
                                         }
-
-                                        // Swap base-grid grayscale buffers
-                                        val tmpGray = prevBaseGray
-                                        prevBaseGray = currBaseGray
-                                        currBaseGray = tmpGray
                                         sourceFramesProcessed++
                                     }
 
@@ -432,16 +453,114 @@ object SlowMoVideoProcessor {
                                             currentSourceFrame = sourceFramesProcessed,
                                             estimatedSourceFrames = estimatedSourceFrames,
                                             generatedOutputFrames = outputFrameCount,
-                                            stageLabel = "${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
+                                            stageLabel = "Zero-Copy GPU · ${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
                                             currentFps = liveFps,
                                             elapsedMs = elapsedMs,
                                             estimatedRemainingMs = tracked.estimatedRemainingMs,
                                         ),
                                     )
+                                } else {
+                                    // Drop out-of-trim frame without touching GPU or SurfaceTexture
+                                    activeDecoder.releaseOutputBuffer(outIndex, false)
                                 }
+                            } else {
+                                // Fallback ByteBuffer YUV420 + multi-core DenseOpticalFlow + EglWarpingRenderer path
+                                val fallbackRenderer = checkNotNull(renderer)
+                                val fallbackExtractor = checkNotNull(yuvExtractor)
+                                val fallbackWorkspace = checkNotNull(fallbackFlowWorkspace)
+                                if (inTrimRange) {
+                                    val image = activeDecoder.getOutputImage(outIndex)
+                                    if (image != null) {
+                                        try {
+                                            fallbackExtractor.extractInto(image, currBaseGray)
+                                        } finally {
+                                            image.close()
+                                        }
+
+                                        if (!hasPrevFrame) {
+                                            firstVideoSrcPtsUs = ptsUs
+                                            lastVideoSrcPtsUs = ptsUs
+                                            val firstFrame = frameScheduler.onFirstSourceFrame(ptsUs)
+                                            fallbackRenderer.uploadFirstFrame(
+                                                yBuf = fallbackExtractor.yDirectBuf,
+                                                uBuf = fallbackExtractor.uDirectBuf,
+                                                vBuf = fallbackExtractor.vDirectBuf,
+                                            )
+                                            fallbackRenderer.renderFrame(firstFrame.t, firstFrame.presentationTimeUs)
+                                            outputFrameCount++
+                                            drainEncoder(endOfStream = false)
+
+                                            val tmpGray = prevBaseGray
+                                            prevBaseGray = currBaseGray
+                                            currBaseGray = tmpGray
+                                            hasPrevFrame = true
+                                            sourceFramesProcessed = 1
+                                        } else {
+                                            if (isCancelled.get()) throw RenderCancelledException()
+                                            if (ptsUs > lastVideoSrcPtsUs) {
+                                                lastVideoSrcPtsUs = ptsUs
+                                            }
+
+                                            val scheduledFrames = frameScheduler.onNextSourceFrame(ptsUs)
+
+                                            val flowField = if (FrameRateScheduler.requiresOpticalFlow(scheduledFrames)) {
+                                                DenseOpticalFlow.computeFlow(
+                                                    prevGray = prevBaseGray,
+                                                    currGray = currBaseGray,
+                                                    frameWidth = workWidth,
+                                                    frameHeight = workHeight,
+                                                    preset = smoothnessPreset,
+                                                    workspace = fallbackWorkspace,
+                                                )
+                                            } else {
+                                                zeroFlowField
+                                            }
+
+                                            fallbackRenderer.advanceAndUploadNextFrame(
+                                                yBuf = fallbackExtractor.yDirectBuf,
+                                                uBuf = fallbackExtractor.uDirectBuf,
+                                                vBuf = fallbackExtractor.vDirectBuf,
+                                                flowField = flowField,
+                                            )
+
+                                            for (scheduled in scheduledFrames) {
+                                                if (isCancelled.get()) throw RenderCancelledException()
+                                                fallbackRenderer.renderFrame(scheduled.t, scheduled.presentationTimeUs)
+                                                outputFrameCount++
+                                                drainEncoder(endOfStream = false)
+                                            }
+
+                                            val tmpGray = prevBaseGray
+                                            prevBaseGray = currBaseGray
+                                            currBaseGray = tmpGray
+                                            sourceFramesProcessed++
+                                        }
+
+                                        val elapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
+                                        val liveFps = (outputFrameCount * 1000f) / elapsedMs.toFloat()
+                                        val tracked = progressTracker.onVideoFrame(
+                                            ptsUs = ptsUs,
+                                            sourceFramesProcessed = sourceFramesProcessed,
+                                            estimatedSourceFrames = estimatedSourceFrames,
+                                            elapsedMs = elapsedMs,
+                                        )
+                                        onProgress(
+                                            RenderProgress(
+                                                fraction = tracked.fraction,
+                                                currentSourceFrame = sourceFramesProcessed,
+                                                estimatedSourceFrames = estimatedSourceFrames,
+                                                generatedOutputFrames = outputFrameCount,
+                                                stageLabel = "${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
+                                                currentFps = liveFps,
+                                                elapsedMs = elapsedMs,
+                                                estimatedRemainingMs = tracked.estimatedRemainingMs,
+                                            ),
+                                        )
+                                    }
+                                }
+                                activeDecoder.releaseOutputBuffer(outIndex, false)
                             }
 
-                            decoder.releaseOutputBuffer(outIndex, false)
                             if (isEos || ptsUs > endUs) {
                                 decodeDone = true
                             }
@@ -464,10 +583,11 @@ object SlowMoVideoProcessor {
                     }
                     runCatching { muxer?.release() }; muxer = null
 
-                    // Release video resources before optional audio mux
-                    renderer.release(); renderer = null
+                    // Release decoder before releasing SurfaceTexture-backed ZeroCopyGpuEngine
+                    runCatching { activeDecoder.stop() }; runCatching { activeDecoder.release() }; decoder = null
+                    runCatching { zeroCopyEngine?.release() }; zeroCopyEngine = null
+                    runCatching { renderer?.release() }; renderer = null
                     runCatching { encoder.stop() }; runCatching { encoder.release() }; encoder = null
-                    runCatching { decoder.stop() }; runCatching { decoder.release() }; decoder = null
                     runCatching { extractor.release() }; extractor = null
 
                     // Exact decoded video origin/end timestamps and rendered video duration for
@@ -603,11 +723,12 @@ object SlowMoVideoProcessor {
                     runCatching { videoTempFile.delete() }
                     throw t
                 } finally {
+                    runCatching { decoder?.stop() }
+                    runCatching { decoder?.release() }
+                    runCatching { zeroCopyEngine?.release() }
                     runCatching { renderer?.release() }
                     runCatching { encoder?.stop() }
                     runCatching { encoder?.release() }
-                    runCatching { decoder?.stop() }
-                    runCatching { decoder?.release() }
                     runCatching { extractor?.release() }
                     if (muxerStarted) {
                         muxerStarted = false

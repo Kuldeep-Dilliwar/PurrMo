@@ -78,6 +78,8 @@ fun HardwareStatusPill(
 
     val titleText = when {
         profile == null -> stringResource(R.string.hw_pill_checking)
+        profile.isFullyHardwareAccelerated && profile.supportsZeroCopyGpu ->
+            stringResource(R.string.hw_pill_zero_copy_title)
         profile.isFullyHardwareAccelerated -> stringResource(R.string.hw_pill_hardware_title)
         profile.encoderAcceleration == AccelerationMode.SOFTWARE &&
             profile.gpuAcceleration == AccelerationMode.SOFTWARE -> stringResource(R.string.hw_pill_software_title)
@@ -292,14 +294,31 @@ fun HardwareInfoBottomSheet(
                     ),
                     modifier = Modifier.weight(1f),
                 )
+                val isZeroCopyGpuReady = profile.gpuAcceleration == AccelerationMode.HARDWARE &&
+                    profile.supportsZeroCopyGpu
                 EngineSpecCard(
                     title = stringResource(R.string.hw_card_gpu_title),
                     acceleration = profile.gpuAcceleration,
-                    hwBadgeLabel = stringResource(R.string.hw_badge_hardware_gpu),
+                    hwBadgeLabel = if (isZeroCopyGpuReady) {
+                        stringResource(R.string.hw_badge_zero_copy_gpu)
+                    } else {
+                        stringResource(R.string.hw_badge_hardware_gpu)
+                    },
                     swBadgeLabel = stringResource(R.string.hw_badge_software_gpu),
                     primarySpec = profile.gpuRenderer,
-                    secondarySpec = stringResource(R.string.hw_card_cpu_cores, profile.cpuCoreCount),
-                    footnote = stringResource(R.string.hw_card_gles_label),
+                    secondarySpec = if (isZeroCopyGpuReady) {
+                        stringResource(R.string.hw_card_gpu_zero_copy_sub)
+                    } else {
+                        stringResource(R.string.hw_card_cpu_cores, profile.cpuCoreCount)
+                    },
+                    footnote = when {
+                        isZeroCopyGpuReady && profile.supportsHalfFloatFlow ->
+                            stringResource(R.string.hw_card_gles_zero_copy_fp16)
+                        isZeroCopyGpuReady ->
+                            stringResource(R.string.hw_card_gles_zero_copy_rgba8)
+                        else ->
+                            stringResource(R.string.hw_card_gles_label)
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }

@@ -52,6 +52,8 @@ data class DeviceHardwareProfile(
     val tier720p: ResolutionFpsCapability,
     val tier1080p: ResolutionFpsCapability,
     val tier4k: ResolutionFpsCapability,
+    val supportsZeroCopyGpu: Boolean = true,
+    val supportsHalfFloatFlow: Boolean = true,
     private val liveMaxFpsQuery: ((Int, Int) -> Int?)? = null,
 ) {
     val allTiers: List<ResolutionFpsCapability>
@@ -106,21 +108,38 @@ data class DeviceHardwareProfile(
         if (encoderAcceleration == AccelerationMode.SOFTWARE) {
             return "Your GPU warps frames in hardware, while video saving uses a Software encoder — so PurrMo gently caps $resLabel at up to $clampedMax fps to keep exports crisp and worry-free."
         }
+        val isZeroCopyActive = isFullyHardwareAccelerated && supportsZeroCopyGpu
         if (clampedMax >= 240) {
-            return "Full zoomies unlocked! Your phone's hardware encoder and GPU support up to 240 fps right at $resLabel with razor-sharp quality."
+            return if (isZeroCopyActive) {
+                "Full Zero-Copy GPU zoomies unlocked! Every frame stays 100% in GPU memory for optical flow, warping, and up to 240 fps at $resLabel with razor-sharp quality."
+            } else {
+                "Full zoomies unlocked! Your phone's hardware encoder and GPU support up to 240 fps right at $resLabel with razor-sharp quality."
+            }
         }
         val higherAt720p = tier720p.isSupported && tier720p.maxFps > clampedMax
         val higherAt1080p = tier1080p.isSupported && tier1080p.maxFps > clampedMax &&
             matchingTierForDimensions(outputWidth, outputHeight) == ResolutionTier.UHD_4K
         return when {
             higherAt1080p -> {
-                "Your phone's hardware engine keeps $resLabel razor-sharp at up to $clampedMax fps. Want even smoother motion? Switch Output Quality to Full HD (1080p) for up to ${tier1080p.maxFps} fps!"
+                if (isZeroCopyActive) {
+                    "Your Zero-Copy GPU engine keeps $resLabel razor-sharp at up to $clampedMax fps with zero CPU pixel copies. Want even smoother motion? Switch Output Quality to Full HD (1080p) for up to ${tier1080p.maxFps} fps!"
+                } else {
+                    "Your phone's hardware engine keeps $resLabel razor-sharp at up to $clampedMax fps. Want even smoother motion? Switch Output Quality to Full HD (1080p) for up to ${tier1080p.maxFps} fps!"
+                }
             }
             higherAt720p -> {
-                "Your phone's hardware engine keeps $resLabel razor-sharp at up to $clampedMax fps. Want higher zoomies? Switch Output Quality to Compact (720p) to unlock up to ${tier720p.maxFps} fps!"
+                if (isZeroCopyActive) {
+                    "Your Zero-Copy GPU engine keeps $resLabel razor-sharp at up to $clampedMax fps with zero CPU pixel copies. Want higher zoomies? Switch Output Quality to Compact (720p) to unlock up to ${tier720p.maxFps} fps!"
+                } else {
+                    "Your phone's hardware engine keeps $resLabel razor-sharp at up to $clampedMax fps. Want higher zoomies? Switch Output Quality to Compact (720p) to unlock up to ${tier720p.maxFps} fps!"
+                }
             }
             else -> {
-                "Your phone's hardware engine is Purr-ready and keeps $resLabel razor-sharp at up to $clampedMax fps — if you pick a higher FPS preset, PurrMo automatically caps safely without dropping resolution."
+                if (isZeroCopyActive) {
+                    "Your Zero-Copy GPU engine keeps every frame 100% inside GPU memory and renders $resLabel razor-sharp at up to $clampedMax fps — higher FPS presets cap safely without dropping resolution."
+                } else {
+                    "Your phone's hardware engine is Purr-ready and keeps $resLabel razor-sharp at up to $clampedMax fps — if you pick a higher FPS preset, PurrMo automatically caps safely without dropping resolution."
+                }
             }
         }
     }
@@ -244,8 +263,12 @@ object DeviceHardwareInspector {
     private fun probeDeviceHardware(): DeviceHardwareProfile {
         val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val deviceChip = resolveDeviceChipLabel()
-        val (gpuRenderer, gpuVendor) = probeOpenGlRenderer()
+        val glProbe = probeOpenGlRenderer()
+        val gpuRenderer = glProbe.renderer
+        val gpuVendor = glProbe.vendor
         val gpuAccel = classifyGpuAcceleration(gpuRenderer, gpuVendor)
+        val supportsZeroCopyGpu = glProbe.supportsZeroCopyGpu && gpuAccel == AccelerationMode.HARDWARE
+        val supportsHalfFloatFlow = glProbe.supportsHalfFloatFlow && supportsZeroCopyGpu
 
         val selectedEncoder = selectPreferredAvcEncoder()
         val videoCaps = runCatching {
@@ -333,6 +356,8 @@ object DeviceHardwareInspector {
             tier720p = tier720,
             tier1080p = tier1080,
             tier4k = tier4k,
+            supportsZeroCopyGpu = supportsZeroCopyGpu,
+            supportsHalfFloatFlow = supportsHalfFloatFlow,
             liveMaxFpsQuery = { w, h -> queryExactMaxFps(w, h) },
         )
     }
@@ -373,16 +398,29 @@ object DeviceHardwareInspector {
         }
     }
 
-    private fun probeOpenGlRenderer(): Pair<String, String> {
+    private data class OpenGlProbeResult(
+        val renderer: String,
+        val vendor: String,
+        val supportsZeroCopyGpu: Boolean,
+        val supportsHalfFloatFlow: Boolean,
+    )
+
+    private fun probeOpenGlRenderer(): OpenGlProbeResult {
+        val fallback = OpenGlProbeResult(
+            renderer = "OpenGL ES 3.0 GPU",
+            vendor = "Unknown",
+            supportsZeroCopyGpu = false,
+            supportsHalfFloatFlow = false,
+        )
         var display = EGL14.EGL_NO_DISPLAY
         var context = EGL14.EGL_NO_CONTEXT
         var surface = EGL14.EGL_NO_SURFACE
         return try {
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-            if (display == EGL14.EGL_NO_DISPLAY) return "OpenGL ES 3.0 GPU" to "Unknown"
+            if (display == EGL14.EGL_NO_DISPLAY) return fallback
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
-                return "OpenGL ES 3.0 GPU" to "Unknown"
+                return fallback
             }
 
             val configAttribs = intArrayOf(
@@ -399,27 +437,34 @@ object DeviceHardwareInspector {
             if (!EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) ||
                 numConfigs[0] <= 0 || configs[0] == null
             ) {
-                return "OpenGL ES 3.0 GPU" to "Unknown"
+                return fallback
             }
 
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
             context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-            if (context == EGL14.EGL_NO_CONTEXT) return "OpenGL ES 3.0 GPU" to "Unknown"
+            if (context == EGL14.EGL_NO_CONTEXT) return fallback
 
             val surfAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
             surface = EGL14.eglCreatePbufferSurface(display, configs[0], surfAttribs, 0)
-            if (surface == EGL14.EGL_NO_SURFACE) return "OpenGL ES 3.0 GPU" to "Unknown"
+            if (surface == EGL14.EGL_NO_SURFACE) return fallback
 
             if (!EGL14.eglMakeCurrent(display, surface, surface, context)) {
-                return "OpenGL ES 3.0 GPU" to "Unknown"
+                return fallback
             }
             val renderer = GLES30.glGetString(GLES30.GL_RENDERER)?.trim().orEmpty()
                 .ifBlank { "OpenGL ES 3.0 GPU" }
             val vendor = GLES30.glGetString(GLES30.GL_VENDOR)?.trim().orEmpty()
                 .ifBlank { "Unknown" }
-            renderer to vendor
+            val extensions = GLES30.glGetString(GLES30.GL_EXTENSIONS)
+            val extSupport = GpuExtensionSupport.parse(extensions)
+            OpenGlProbeResult(
+                renderer = renderer,
+                vendor = vendor,
+                supportsZeroCopyGpu = extSupport.supportsZeroCopyOes,
+                supportsHalfFloatFlow = extSupport.supportsHalfFloatColorBuffer,
+            )
         } catch (_: Throwable) {
-            "OpenGL ES 3.0 GPU" to "Unknown"
+            fallback
         } finally {
             if (display != EGL14.EGL_NO_DISPLAY) {
                 runCatching {

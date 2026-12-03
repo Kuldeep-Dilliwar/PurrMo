@@ -89,10 +89,11 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 9 unit test suites (Optical Flow, Quality, Queue, Share, Progress, FPS/Audio Sync, Hardware, Storage Security & Licenses)
+      - name: Run all 10 unit test suites (Optical Flow, Zero-Copy GPU Config, Quality, Queue, Share, Progress, FPS/Audio Sync, Hardware, Storage Security & Licenses)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
+          --tests "com.example.ZeroCopyGpuConfigTest"
           --tests "com.example.OutputResolutionHelperTest"
           --tests "com.example.RenderQueueOperationsTest"
           --tests "com.example.SharedVideoIntentParserTest"
