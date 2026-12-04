@@ -271,6 +271,15 @@ object OutputResolutionHelper {
     }
 }
 
+data class MediaTrackInfo(
+    val trackIndex: Int,
+    val mimeType: String,
+    val languageIso3: String,
+    val languageBadge: String?,
+    val displayLabel: String,
+    val isSubtitle: Boolean,
+)
+
 data class VideoMetadata(
     val uri: Uri,
     val displayName: String,
@@ -280,10 +289,13 @@ data class VideoMetadata(
     val rotation: Int,
     val fps: Int,
     val hasAudio: Boolean,
+    val audioTracks: List<MediaTrackInfo> = emptyList(),
+    val subtitleTracks: List<MediaTrackInfo> = emptyList(),
     val filmstripThumbnails: List<Bitmap> = emptyList(),
 ) {
     val displayWidth: Int get() = if (rotation == 90 || rotation == 270) height else width
     val displayHeight: Int get() = if (rotation == 90 || rotation == 270) width else height
+    val hasSubtitles: Boolean get() = subtitleTracks.isNotEmpty()
 }
 
 data class RenderProgress(

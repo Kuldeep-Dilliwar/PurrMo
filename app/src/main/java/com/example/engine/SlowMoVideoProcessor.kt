@@ -55,6 +55,7 @@ object SlowMoVideoProcessor {
         engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
         gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
         muteAudio: Boolean,
+        preserveSubtitles: Boolean = true,
         isCancelled: AtomicBoolean,
         onProgress: (RenderProgress) -> Unit,
     ): RenderResult {
@@ -69,7 +70,7 @@ object SlowMoVideoProcessor {
             withContext(eglDispatcher) {
                 val renderStartMs = System.currentTimeMillis()
                 val videoTempFile = File(context.cacheDir, "purrmo_vid_${System.currentTimeMillis()}.mp4")
-                val targetFile = if (muteAudio) outputFile else videoTempFile
+                var targetFile = outputFile
 
                 var extractor: MediaExtractor? = null
                 var decoder: MediaCodec? = null
@@ -84,7 +85,27 @@ object SlowMoVideoProcessor {
                     extractor = MediaExtractor().apply { setDataSource(context, inputUri, null) }
                     val videoTrackIndex = findTrack(extractor, "video/")
                         ?: throw IllegalStateException("No video track found in selected file.")
-                    val hasAudioTrack = findTrack(extractor, "audio/") != null
+                    var audioTrackCount = 0
+                    var firstAudioMime: String? = null
+                    var subtitleTrackCount = 0
+                    for (i in 0 until extractor.trackCount) {
+                        val m = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                        when {
+                            m.startsWith("audio/") -> {
+                                if (firstAudioMime == null) firstAudioMime = m
+                                audioTrackCount++
+                            }
+                            SubtitleTrackConverter.isSupportedTextSubtitleMime(m) -> {
+                                subtitleTrackCount++
+                            }
+                        }
+                    }
+                    val willIncludeAudio = !muteAudio && audioTrackCount > 0
+                    val willIncludeSubtitles = preserveSubtitles && subtitleTrackCount > 0
+                    val willRemuxTracks = willIncludeAudio || willIncludeSubtitles
+                    if (willRemuxTracks) {
+                        targetFile = videoTempFile
+                    }
 
                     extractor.selectTrack(videoTrackIndex)
                     val inFormat = extractor.getTrackFormat(videoTrackIndex)
@@ -162,11 +183,10 @@ object SlowMoVideoProcessor {
                         targetFps = outputFps,
                     )
                     val zeroFlowField = FlowField(width = 2, height = 2, data = FloatArray(8))
-                    val willIncludeAudio = !muteAudio && hasAudioTrack
                     val progressTracker = RenderProgressTracker(
                         trimStartMs = trimStartMs,
                         trimEndMs = trimEndMs,
-                        includeAudioStage = willIncludeAudio,
+                        includeAudioStage = willRemuxTracks,
                     )
 
                     val encoderInputSurface = encoder.createInputSurface()
@@ -619,13 +639,15 @@ object SlowMoVideoProcessor {
                     val actualVideoDurationUs = frameScheduler.totalScheduledDurationUs
                         .coerceAtLeast((outputFrameCount.toLong() * 1_000_000L) / outputFps.toLong())
 
-                    // Optional audio track pass:
-                    // - 1× FPS Boost: bit-exact original audio passthrough anchored to videoOriginPtsUs
-                    // - Slow-Mo: duration-locked slow-motion soundtrack stretch aligned to video frames
-                    if (willIncludeAudio && !isCancelled.get()) {
-                        val emitAudioProgress: (Float, String) -> Unit = { audioRatio, label ->
+                    // Optional multi-track audio & soft tx3g subtitle pass:
+                    // - Uses MultiTrackMediaRemuxer whenever subtitles, multiple audio tracks, or
+                    //   non-AAC audio codecs (Opus, Vorbis, AC-3, FLAC, etc.) are present.
+                    // - Uses fast native MediaMuxer (SlowMoAudioMuxer) for simple single-AAC clips,
+                    //   with clean fallback so exports never fail.
+                    if (willRemuxTracks && !isCancelled.get()) {
+                        val emitTrackProgress: (Float, String) -> Unit = { ratio, label ->
                             val elapsedNow = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
-                            val tracked = progressTracker.onAudioStage(audioRatio, elapsedNow)
+                            val tracked = progressTracker.onAudioStage(ratio, elapsedNow)
                             onProgress(
                                 RenderProgress(
                                     fraction = tracked.fraction,
@@ -639,26 +661,15 @@ object SlowMoVideoProcessor {
                                 ),
                             )
                         }
-                        val audioMerged = if (speedPreset.isFpsBoostOnly) {
-                            emitAudioProgress(0f, "Keeping original soundtrack in sync…")
-                            runCatching {
-                                SlowMoAudioMuxer.muxWithOriginalAudioPassthrough(
-                                    context = context,
-                                    originalUri = inputUri,
-                                    videoOnlyFile = videoTempFile,
-                                    finalOutputFile = outputFile,
-                                    videoOriginPtsUs = videoOriginPtsUs,
-                                    actualVideoDurationUs = actualVideoDurationUs,
-                                    isCancelled = isCancelled,
-                                    onAudioProgress = { ratio ->
-                                        emitAudioProgress(ratio, "Frame-locking audio & ${outputFps}fps video…")
-                                    },
-                                )
-                            }.getOrDefault(false)
-                        } else {
-                            emitAudioProgress(0f, "Stretching slow-mo soundtrack…")
-                            runCatching {
-                                SlowMoAudioMuxer.muxWithSlowMoAudio(
+
+                        val needsMultiTrackMux = willIncludeSubtitles ||
+                            (willIncludeAudio && (audioTrackCount > 1 || firstAudioMime != MediaFormat.MIMETYPE_AUDIO_AAC))
+
+                        var merged = false
+                        if (needsMultiTrackMux) {
+                            emitTrackProgress(0f, "Preparing audio & subtitle tracks…")
+                            merged = runCatching {
+                                MultiTrackMediaRemuxer.remux(
                                     context = context,
                                     originalUri = inputUri,
                                     videoOnlyFile = videoTempFile,
@@ -667,24 +678,63 @@ object SlowMoVideoProcessor {
                                     videoEndPtsUs = videoEndPtsUs,
                                     actualVideoDurationUs = actualVideoDurationUs,
                                     speedFactor = speedPreset.factor,
+                                    includeAudio = willIncludeAudio,
+                                    includeSubtitles = willIncludeSubtitles,
                                     isCancelled = isCancelled,
-                                    onAudioProgress = { ratio ->
-                                        val label = if (ratio < 0.75f) {
-                                            "Stretching slow-mo soundtrack…"
-                                        } else {
-                                            "Frame-locking soundtrack & ${outputFps}fps video…"
-                                        }
-                                        emitAudioProgress(ratio, label)
-                                    },
+                                    onProgress = emitTrackProgress,
                                 )
                             }.getOrDefault(false)
                         }
 
-                        if (!audioMerged) {
+                        // Native single-AAC path (primary for simple 1-AAC clips, or fallback if multi-track declined)
+                        if (!merged && willIncludeAudio && !isCancelled.get()) {
+                            merged = if (speedPreset.isFpsBoostOnly) {
+                                emitTrackProgress(0f, "Keeping original soundtrack in sync…")
+                                runCatching {
+                                    SlowMoAudioMuxer.muxWithOriginalAudioPassthrough(
+                                        context = context,
+                                        originalUri = inputUri,
+                                        videoOnlyFile = videoTempFile,
+                                        finalOutputFile = outputFile,
+                                        videoOriginPtsUs = videoOriginPtsUs,
+                                        actualVideoDurationUs = actualVideoDurationUs,
+                                        isCancelled = isCancelled,
+                                        onAudioProgress = { ratio ->
+                                            emitTrackProgress(ratio, "Frame-locking audio & ${outputFps}fps video…")
+                                        },
+                                    )
+                                }.getOrDefault(false)
+                            } else {
+                                emitTrackProgress(0f, "Stretching slow-mo soundtrack…")
+                                runCatching {
+                                    SlowMoAudioMuxer.muxWithSlowMoAudio(
+                                        context = context,
+                                        originalUri = inputUri,
+                                        videoOnlyFile = videoTempFile,
+                                        finalOutputFile = outputFile,
+                                        videoOriginPtsUs = videoOriginPtsUs,
+                                        videoEndPtsUs = videoEndPtsUs,
+                                        actualVideoDurationUs = actualVideoDurationUs,
+                                        speedFactor = speedPreset.factor,
+                                        isCancelled = isCancelled,
+                                        onAudioProgress = { ratio ->
+                                            val label = if (ratio < 0.75f) {
+                                                "Stretching slow-mo soundtrack…"
+                                            } else {
+                                                "Frame-locking soundtrack & ${outputFps}fps video…"
+                                            }
+                                            emitTrackProgress(ratio, label)
+                                        },
+                                    )
+                                }.getOrDefault(false)
+                            }
+                        }
+
+                        if (!merged) {
                             videoTempFile.copyTo(outputFile, overwrite = true)
                         }
                         runCatching { videoTempFile.delete() }
-                    } else if (!muteAudio) {
+                    } else if (targetFile == videoTempFile && videoTempFile.exists()) {
                         videoTempFile.copyTo(outputFile, overwrite = true)
                         runCatching { videoTempFile.delete() }
                     }

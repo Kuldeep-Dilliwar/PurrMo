@@ -37,6 +37,7 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ## What's New
 
+- **Multi-Audio Track & Soft MP4 Subtitle (`tx3g`) Preservation**: Pure-Kotlin ISO-BMFF multi-track muxer (`MultiTrackMp4Muxer` + `MultiTrackMediaRemuxer` + `SubtitleTrackConverter`) with **zero FFmpeg bloat** (~9 MB APK). Keeps **all embedded audio tracks** with ISO 639-2 language badges (audio **ON by default**), transcodes non-MP4 audio codecs (Opus, Vorbis, AC-3, FLAC) cleanly to AAC-LC, and preserves **soft, toggleable MP4 subtitles (`tx3g`)** from `tx3g`, SRT, WebVTT, ASS/SSA, or TTML — automatically clipped to your trim window and speed-scaled to slow-motion or FPS Boost!
 - **Dual Render Engine Selector (`Hybrid (CPU+GPU)` vs. `Zero-Copy (GPU)`) & GPU Thermal Control**: Pick your favorite engine right inside the Studio without swapping APKs — **Hybrid (CPU+GPU)** (default; multi-core DIS patch optical flow + GLES 3.0 GPU warp for cooler, cohesive motion) or **Zero-Copy (GPU)** (100% on-GPU `SurfaceTexture` OES Lucas-Kanade optical flow & warp with zero CPU pixel copies). In **Zero-Copy (GPU)** mode, toggle freely between **Smart Thermal** (adaptive GPU breather pacing via Android thermal APIs with full resolution & FPS) and **Uncapped** (maximum sustained GPU speed). Your preferences are remembered automatically and snapshotted per queued job!
 - **240 fps (*Zoomies*) & Frame-Locked Audio Sync**: Boost clips up to `240 fps` with a resolution-first hardware encoder ladder (`240 → 120 → 60 → 30 fps`), bit-exact 1× original audio passthrough, and duration-locked slow-mo soundtrack stretching.
 - **"Your Phone's Purr Engine" Zero-Copy Hardware Inspector**: Live tappable **Zero-Copy GPU · Hardware Accelerated** status pill right beneath the FPS presets, GPU FP16/RGBA8 precision badge, gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS buttons above your device's limit, and a full **720p / 1080p / 4K Max FPS** breakdown sheet.
@@ -62,10 +63,12 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 - **Render Hardware Priority (Zero Preview Contention)**:
   - Immediately stops and releases the Studio preview `MediaPlayer` and hardware video decoder as soon as rendering starts so your phone's video decoder, GPU warper, and encoder run at maximum speed with zero background audio or VPU contention.
   - When you tap **Hide & Run in Background** to trim or queue another clip, the preview stays paused on a crisp still frame with a **Tap to play** button — keeping the hardware decoder freed until you choose to play — and automatically resumes straight into your finished PurrMo Result once rendering completes.
-- **Frame-Locked Audio Sync**:
-  - **1× FPS Boost**: Bit-exact original audio passthrough anchored to the exact first decoded video frame timestamp (`videoOriginPtsUs`) and trimmed cleanly to rendered video duration, so lip-sync stays locked at 60 / 120 / 240 fps with zero quality or pitch loss.
-  - **Slow-Mo Soundtrack**: Linear PCM time-stretching locked directly to the actual rendered video duration (`actualVideoDurationUs`) and interleaved in ascending PTS order with the video track inside `MediaMuxer`.
-  - **Mute (Dreamy)**: Instant silent slow-motion export when you want pure visuals.
+- **Multi-Audio & Soft Subtitle Preservation (Audio ON by Default)**:
+  - **All Audio Tracks Preserved**: Automatically detects and preserves every embedded audio track (e.g., `JPN` + `ENG` dual-audio clips) with ISO 639-2 language labels and standard MP4 `alternate_group = 1` switching.
+  - **1× FPS Boost & Codec-Safe Transcoding**: Bit-exact AAC passthrough anchored to `videoOriginPtsUs`, plus automatic AAC-LC transcoding for non-MP4 codecs (Opus, Vorbis, AC-3, FLAC, MP3) and 5.1 → stereo downmix.
+  - **Slow-Mo Soundtrack**: Linear PCM time-stretching locked directly to `actualVideoDurationUs` across every audio track.
+  - **Soft Toggleable MP4 Subtitles (`tx3g`)**: Automatically detects embedded `tx3g`, SRT, WebVTT, ASS/SSA, and TTML tracks, cleans markup, clips to your trim range, scales timing to slow-mo / FPS Boost, and embeds standard toggleable MP4 `tx3g` subtitle tracks (`alternate_group = 2`) viewable in VLC, MX Player, ExoPlayer, and system players.
+  - **One-Tap Controls**: Audio starts **ON by default** whenever a clip has sound (with one-tap **Mute (Dreamy)**), and an animated **Subtitles** toggle (`Keep Soft (N)` / `No Subtitles`) appears automatically whenever subtitles are detected.
 - **Instant 0%–100% Real-Time Progress & Live ETA**:
   - Timestamp-accurate variable-frame-rate (VFR) progress tracking (`RenderProgressTracker`) that starts immediately at 0% and transitions straight to your finished Result Card the moment saving completes — with zero artificial startup or completion delays.
   - Shows live elapsed time, live estimated time remaining (`ETA`), generated frame counter, and real-time render speed (`fps`).
@@ -122,7 +125,7 @@ flowchart TD
 
     subgraph exportStage["🎀 3. Hardware-Guarded Encode &amp; Frame-Locked Export"]
         J["🚀 <b>Resolution-First H.264 Encoder Ladder</b><br/>FrameRateScheduler (Up to 240 fps)<br/>240 → 120 → 60 → 30 fps Hardware Cap"]
-        K["🎵 <b>SlowMoAudioMuxer</b><br/>1x Bit-Exact Passthrough or Duration-Locked Stretch<br/>PTS-Interleaved MP4"]
+        K["🎵 <b>MultiTrackMediaRemuxer &amp; SlowMoAudioMuxer</b><br/>All Audio Tracks (AAC Passthrough / Transcode / Stretch)<br/>+ Soft Toggleable MP4 Subtitles (tx3g)"]
         L(["💖 <b>Saved PurrMo Clip</b><br/>My Clips Gallery · Movies/PurrMo · Share Sheet"])
         J --> K --> L
     end
@@ -171,7 +174,7 @@ Key GPU, Thermal, Codec & Android Lifecycle engineering details baked in:
 | --- | --- |
 | **UI & Design** | Kotlin, Jetpack Compose, Material 3, Adaptive `NavigationBar` / `NavigationRail`, Edge-to-Edge Insets |
 | **Typography & Lightweight Media** | Bundled WebP Cat Art & Google Fonts (`Fredoka` + `Quicksand`), Theme-Matched `PurrMoIcons` Vector Registry, Native `MediaPlayer` + `TextureView` with `PreviewHardwarePolicy`, LRU-Cached `LocalThumbnailImage` |
-| **Video, Audio & Zero-Copy GPU Engine** | `MediaExtractor`, `MediaCodec` Surface-to-Surface, `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`), `EGL14`, `GLES30` (`#version 300 es`), `ZeroCopyGpuEngine` (On-GPU Pyramidal Lucas-Kanade Flow + Bidirectional Warp), `FrameRateScheduler`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
+| **Video, Audio & Zero-Copy GPU Engine** | `MediaExtractor`, `MediaCodec` Surface-to-Surface, `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`), `EGL14`, `GLES30` (`#version 300 es`), `ZeroCopyGpuEngine` (On-GPU Pyramidal Lucas-Kanade Flow + Bidirectional Warp), `FrameRateScheduler`, `MultiTrackMp4Muxer`, `MultiTrackMediaRemuxer`, `SubtitleTrackConverter`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
 | **Persistence, Background & Export** | Room Database (KSP), `mediaProcessing` Foreground Service + Priority Queue, Single-Task Share/Open-With Routing, Scoped `MediaStore` (`Movies/PurrMo`), `FileProvider` Share Sheet |
 
 ---
@@ -182,10 +185,11 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **11 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **12 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `ZeroCopyGpuConfigTest`
   - `RenderEngineAndThermalTest`
+  - `MultiTrackAndSubtitleTest`
   - `OutputResolutionHelperTest`
   - `RenderQueueOperationsTest`
   - `SharedVideoIntentParserTest`
@@ -224,11 +228,12 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 11 PurrMo unit test suites
+# Run all 12 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.ZeroCopyGpuConfigTest" \
   --tests "com.example.RenderEngineAndThermalTest" \
+  --tests "com.example.MultiTrackAndSubtitleTest" \
   --tests "com.example.OutputResolutionHelperTest" \
   --tests "com.example.RenderQueueOperationsTest" \
   --tests "com.example.SharedVideoIntentParserTest" \

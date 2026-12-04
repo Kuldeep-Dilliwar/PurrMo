@@ -525,6 +525,7 @@ private fun PurrMoAppShell(
                                 onSelectGpuThermalMode = viewModel::selectGpuThermalMode,
                                 onSelectOutputQuality = viewModel::selectOutputQuality,
                                 onSetMuteAudio = viewModel::setMuteAudio,
+                                onSetPreserveSubtitles = viewModel::setPreserveSubtitles,
                                 onSetPreviewMode = viewModel::setPreviewMode,
                                 onStartRender = viewModel::startRender,
                                 onMinimizeRender = viewModel::minimizeRenderDialog,

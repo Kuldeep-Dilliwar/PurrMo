@@ -68,7 +68,8 @@ data class StudioUiState(
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val renderEngineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
     val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
-    val muteAudio: Boolean = true,
+    val muteAudio: Boolean = false,
+    val preserveSubtitles: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.ORIGINAL,
     val renderState: RenderState = RenderState.Idle,
     val isRenderDialogMinimized: Boolean = false,
@@ -205,7 +206,8 @@ class PurrMoViewModel(
                         isLoadingVideo = false,
                         trimStartMs = 0L,
                         trimEndMs = metadata.durationMs,
-                        muteAudio = if (!metadata.hasAudio) true else it.muteAudio,
+                        muteAudio = !metadata.hasAudio,
+                        preserveSubtitles = metadata.hasSubtitles,
                         previewMode = PreviewMode.ORIGINAL,
                         isRenderDialogMinimized = if (stillRendering) true else it.isRenderDialogMinimized,
                         snackbarMessage = greeting ?: it.snackbarMessage,
@@ -243,6 +245,7 @@ class PurrMoViewModel(
                         trimStartMs = 0L,
                         trimEndMs = metadata.durationMs,
                         muteAudio = true,
+                        preserveSubtitles = false,
                         previewMode = PreviewMode.ORIGINAL,
                     )
                 }
@@ -340,6 +343,10 @@ class PurrMoViewModel(
         _uiState.update { it.copy(muteAudio = muted) }
     }
 
+    fun setPreserveSubtitles(preserve: Boolean) {
+        _uiState.update { it.copy(preserveSubtitles = preserve) }
+    }
+
     fun setPreviewMode(mode: PreviewMode) {
         _uiState.update { it.copy(previewMode = mode) }
     }
@@ -375,6 +382,7 @@ class PurrMoViewModel(
                 engineMode = state.renderEngineMode,
                 gpuThermalMode = state.gpuThermalMode,
                 muteAudio = state.muteAudio || !source.hasAudio,
+                preserveSubtitles = state.preserveSubtitles && source.hasSubtitles,
                 previewBitmap = source.filmstripThumbnails.firstOrNull(),
             ),
         )

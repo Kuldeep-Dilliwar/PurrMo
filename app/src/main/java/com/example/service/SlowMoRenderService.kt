@@ -52,6 +52,7 @@ data class RenderJobRequest(
     val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
     val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
+    val preserveSubtitles: Boolean = true,
     val previewBitmap: Bitmap? = null,
 )
 
@@ -111,6 +112,7 @@ object RenderServiceController {
             engineMode = request.engineMode,
             gpuThermalMode = request.gpuThermalMode,
             muteAudio = request.muteAudio,
+            preserveSubtitles = request.preserveSubtitles,
             previewBitmap = request.previewBitmap,
         )
 
@@ -399,6 +401,7 @@ object RenderServiceController {
                 engineMode = job.engineMode,
                 gpuThermalMode = job.gpuThermalMode,
                 muteAudio = job.muteAudio,
+                preserveSubtitles = job.preserveSubtitles,
                 isCancelled = cancelCurrentFlag,
                 onProgress = { progress ->
                     updateActiveProgress(progress)

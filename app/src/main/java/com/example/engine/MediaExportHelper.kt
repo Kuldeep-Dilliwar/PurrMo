@@ -29,6 +29,8 @@ object MediaExportHelper {
         val retriever = MediaMetadataRetriever()
         var hasAudio = false
         var detectedFps = 30
+        val audioTracks = mutableListOf<MediaTrackInfo>()
+        val subtitleTracks = mutableListOf<MediaTrackInfo>()
 
         try {
             retriever.setDataSource(context, uri)
@@ -47,13 +49,56 @@ object MediaExportHelper {
                 for (i in 0 until extractor.trackCount) {
                     val fmt = extractor.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
-                    if (mime.startsWith("video/") && fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                        detectedFps = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }
-                            .getOrElse {
-                                runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrDefault(30)
-                            }.coerceIn(15, 240)
-                    } else if (mime.startsWith("audio/")) {
-                        hasAudio = true
+                    when {
+                        mime.startsWith("video/") && fmt.containsKey(MediaFormat.KEY_FRAME_RATE) -> {
+                            detectedFps = runCatching { fmt.getInteger(MediaFormat.KEY_FRAME_RATE) }
+                                .getOrElse {
+                                    runCatching { fmt.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }.getOrDefault(30)
+                                }.coerceIn(15, 240)
+                        }
+                        mime.startsWith("audio/") -> {
+                            hasAudio = true
+                            val rawLang = if (fmt.containsKey(MediaFormat.KEY_LANGUAGE)) {
+                                runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
+                            } else {
+                                null
+                            }
+                            val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
+                            val badge = SubtitleTrackConverter.shortLanguageBadge(rawLang)
+                            val langName = SubtitleTrackConverter.displayLanguageName(rawLang, audioTracks.size + 1)
+                            val codecTag = shortCodecLabel(mime)
+                            audioTracks.add(
+                                MediaTrackInfo(
+                                    trackIndex = i,
+                                    mimeType = mime,
+                                    languageIso3 = iso3,
+                                    languageBadge = badge,
+                                    displayLabel = if (codecTag != null) "$langName · $codecTag" else langName,
+                                    isSubtitle = false,
+                                ),
+                            )
+                        }
+                        SubtitleTrackConverter.isSupportedTextSubtitleMime(mime) -> {
+                            val rawLang = if (fmt.containsKey(MediaFormat.KEY_LANGUAGE)) {
+                                runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
+                            } else {
+                                null
+                            }
+                            val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
+                            val badge = SubtitleTrackConverter.shortLanguageBadge(rawLang)
+                            val langName = SubtitleTrackConverter.displayLanguageName(rawLang, subtitleTracks.size + 1)
+                            val codecTag = shortCodecLabel(mime)
+                            subtitleTracks.add(
+                                MediaTrackInfo(
+                                    trackIndex = i,
+                                    mimeType = mime,
+                                    languageIso3 = iso3,
+                                    languageBadge = badge,
+                                    displayLabel = if (codecTag != null) "$langName · $codecTag" else langName,
+                                    isSubtitle = true,
+                                ),
+                            )
+                        }
                     }
                 }
             } finally {
@@ -90,11 +135,29 @@ object MediaExportHelper {
                 rotation = rotation,
                 fps = detectedFps,
                 hasAudio = hasAudio,
+                audioTracks = audioTracks,
+                subtitleTracks = subtitleTracks,
                 filmstripThumbnails = thumbnails,
             )
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    private fun shortCodecLabel(mimeType: String): String? = when (mimeType.lowercase()) {
+        "audio/mp4a-latm" -> "AAC"
+        "audio/opus" -> "Opus"
+        "audio/vorbis" -> "Vorbis"
+        "audio/ac3" -> "AC-3"
+        "audio/eac3" -> "E-AC-3"
+        "audio/flac" -> "FLAC"
+        "audio/mpeg" -> "MP3"
+        "text/3gpp-tt" -> "TX3G"
+        "application/x-subrip" -> "SRT"
+        "text/vtt" -> "VTT"
+        "text/x-ssa", "text/x-ass" -> "ASS"
+        "application/ttml+xml" -> "TTML"
+        else -> null
     }
 
     fun resolveDisplayName(context: Context, uri: Uri): String {

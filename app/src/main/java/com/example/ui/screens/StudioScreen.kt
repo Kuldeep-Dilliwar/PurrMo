@@ -122,6 +122,7 @@ fun StudioScreen(
     onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
+    onSetPreserveSubtitles: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
     onStartRender: () -> Unit,
     onMinimizeRender: () -> Unit,
@@ -215,6 +216,7 @@ fun StudioScreen(
                 onSelectGpuThermalMode = onSelectGpuThermalMode,
                 onSelectOutputQuality = onSelectOutputQuality,
                 onSetMuteAudio = onSetMuteAudio,
+                onSetPreserveSubtitles = onSetPreserveSubtitles,
                 onSetPreviewMode = onSetPreviewMode,
                 onStartRender = triggerRenderWithNotificationCheck,
                 onDismissError = onDismissError,
@@ -574,6 +576,7 @@ private fun StudioEditorContent(
     onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
+    onSetPreserveSubtitles: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
     onStartRender: () -> Unit,
     onDismissError: () -> Unit,
@@ -1666,33 +1669,27 @@ private fun StudioEditorContent(
                     }
                 }
 
-                // 4. Soundtrack Toggle
+                // 4. Soundtrack Toggle (Audio ON by default; preserves all detected audio tracks)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.label_audio_track),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_audio_track),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        val audioBadges = video.audioTracks.mapNotNull { it.languageBadge }.distinct()
+                        if (audioBadges.isNotEmpty()) {
+                            TrackLanguageBadgeRow(badges = audioBadges)
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        FilterChip(
-                            selected = uiState.muteAudio,
-                            onClick = { onSetMuteAudio(true) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = PurrMoIcons.VolumeOff,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            label = { Text(stringResource(R.string.audio_mute_label)) },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("audio_mute_chip"),
-                        )
+                        val audioTrackCount = video.audioTracks.size
                         FilterChip(
                             selected = !uiState.muteAudio && video.hasAudio,
                             enabled = video.hasAudio,
@@ -1707,10 +1704,13 @@ private fun StudioEditorContent(
                             label = {
                                 Text(
                                     text = when {
-                                        !video.hasAudio -> "No Audio"
+                                        !video.hasAudio -> stringResource(R.string.audio_no_audio_label)
+                                        audioTrackCount > 1 -> stringResource(R.string.audio_keep_all_tracks, audioTrackCount)
                                         uiState.speedPreset.isFpsBoostOnly -> stringResource(R.string.audio_original_label)
                                         else -> stringResource(R.string.audio_slowmo_label)
                                     },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             shape = CircleShape,
@@ -1719,6 +1719,121 @@ private fun StudioEditorContent(
                                 .height(48.dp)
                                 .testTag("audio_keep_chip"),
                         )
+                        FilterChip(
+                            selected = uiState.muteAudio || !video.hasAudio,
+                            onClick = { onSetMuteAudio(true) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = PurrMoIcons.VolumeOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.audio_mute_label),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("audio_mute_chip"),
+                        )
+                    }
+                    if (!uiState.muteAudio && video.audioTracks.size > 1) {
+                        Text(
+                            text = stringResource(R.string.audio_tracks_detected_hint, video.audioTracks.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // 5. Soft Subtitles Toggle (auto-revealed whenever embedded text subtitles exist)
+                AnimatedVisibility(
+                    visible = video.hasSubtitles,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_subtitles),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            val subtitleBadges = video.subtitleTracks.mapNotNull { it.languageBadge }.distinct()
+                            if (subtitleBadges.isNotEmpty()) {
+                                TrackLanguageBadgeRow(badges = subtitleBadges)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FilterChip(
+                                selected = uiState.preserveSubtitles,
+                                onClick = { onSetPreserveSubtitles(true) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PurrMoIcons.Subtitles,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.subtitles_keep_label,
+                                            video.subtitleTracks.size,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("subtitles_keep_chip"),
+                            )
+                            FilterChip(
+                                selected = !uiState.preserveSubtitles,
+                                onClick = { onSetPreserveSubtitles(false) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PurrMoIcons.SubtitlesOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.subtitles_off_label),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("subtitles_off_chip"),
+                            )
+                        }
+                        if (uiState.preserveSubtitles) {
+                            Text(
+                                text = stringResource(R.string.subtitles_soft_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -1769,3 +1884,45 @@ private fun StudioEditorContent(
         Spacer(modifier = Modifier.height(16.dp))
     }
 }
+
+@Composable
+private fun TrackLanguageBadgeRow(
+    badges: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    val visible = badges.take(3)
+    val overflow = (badges.size - visible.size).coerceAtLeast(0)
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        visible.forEach { code ->
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = code,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+        if (overflow > 0) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ) {
+                Text(
+                    text = "+$overflow",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+

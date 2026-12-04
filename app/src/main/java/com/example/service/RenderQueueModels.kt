@@ -33,6 +33,7 @@ data class QueuedRenderJob(
     val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
     val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
+    val preserveSubtitles: Boolean = true,
     val previewBitmap: Bitmap? = null,
 ) {
     val trimmedDurationMs: Long
