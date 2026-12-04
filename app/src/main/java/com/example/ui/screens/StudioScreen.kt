@@ -65,7 +65,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,7 +100,6 @@ import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderProgressDialog
 import com.example.ui.components.TrimFilmstripBar
-import com.example.ui.components.TrimTimeWheelBottomSheet
 import com.example.ui.components.VideoPlayerStage
 import com.example.ui.components.formatDurationMs
 import com.example.ui.viewmodel.PreviewMode
@@ -118,6 +116,8 @@ fun StudioScreen(
     onPickVideo: (Uri) -> Unit,
     onTrySampleClip: () -> Unit,
     onUpdateTrim: (Long, Long, Boolean) -> Unit,
+    onOpenTrimWheel: (TrimBoundTarget) -> Unit,
+    onPlayheadChanged: (Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
@@ -212,6 +212,8 @@ fun StudioScreen(
                 onChangeVideo = launchVideoPicker,
                 onBackToHome = onClearVideo,
                 onUpdateTrim = onUpdateTrim,
+                onOpenTrimWheel = onOpenTrimWheel,
+                onPlayheadChanged = onPlayheadChanged,
                 onSelectSpeed = onSelectSpeed,
                 onSelectTargetFps = onSelectTargetFps,
                 onSelectSmoothness = onSelectSmoothness,
@@ -572,6 +574,8 @@ private fun StudioEditorContent(
     onChangeVideo: () -> Unit,
     onBackToHome: () -> Unit,
     onUpdateTrim: (Long, Long, Boolean) -> Unit,
+    onOpenTrimWheel: (TrimBoundTarget) -> Unit,
+    onPlayheadChanged: (Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
@@ -591,10 +595,11 @@ private fun StudioEditorContent(
     val completedClip = completedState?.clip
     val isRendering = uiState.renderState is RenderState.Rendering
     var showHardwareInfoSheet by remember { mutableStateOf(false) }
-    var wheelPickerTarget by remember(video.uri) { mutableStateOf<TrimBoundTarget?>(null) }
-    var livePlayheadMs by remember(video.uri) { mutableLongStateOf(uiState.trimStartMs) }
     var scrubPreviewMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var userRequestedPlayDuringRender by remember(video.uri, isRendering) { mutableStateOf(false) }
+    LaunchedEffect(uiState.trimCommitVersion) {
+        scrubPreviewMs = null
+    }
 
     val previewDecoderMode = PreviewHardwarePolicy.resolveMode(
         isRendering = isRendering,
@@ -624,24 +629,6 @@ private fun StudioEditorContent(
             outputHeight = projectedOutH,
             currentMaxFps = currentMaxHwFps,
             onDismiss = { showHardwareInfoSheet = false },
-        )
-    }
-
-    val activeWheelTarget = wheelPickerTarget
-    if (activeWheelTarget != null) {
-        TrimTimeWheelBottomSheet(
-            videoUri = video.uri,
-            totalDurationMs = video.durationMs,
-            initialStartMs = uiState.trimStartMs,
-            initialEndMs = uiState.trimEndMs,
-            initialTarget = activeWheelTarget,
-            currentPlayheadMs = livePlayheadMs,
-            speedFactor = uiState.speedPreset.factor,
-            onApplyTrim = { startMs, endMs ->
-                scrubPreviewMs = null
-                onUpdateTrim(startMs, endMs, true)
-            },
-            onDismiss = { wheelPickerTarget = null },
         )
     }
 
@@ -806,7 +793,7 @@ private fun StudioEditorContent(
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
-                onAbsolutePositionChanged = { absPosMs -> livePlayheadMs = absPosMs },
+                onAbsolutePositionChanged = onPlayheadChanged,
             )
         }
 
@@ -1063,7 +1050,7 @@ private fun StudioEditorContent(
                     onTrimChanged = { startMs, endMs -> onUpdateTrim(startMs, endMs, false) },
                     onScrubbingChanged = { scrubPos -> scrubPreviewMs = scrubPos },
                     onTrimCommitted = { startMs, endMs -> onUpdateTrim(startMs, endMs, true) },
-                    onOpenTimeWheel = { target -> wheelPickerTarget = target },
+                    onOpenTimeWheel = onOpenTrimWheel,
                 )
 
                 // 2. Speed & FPS Boost Mode Presets

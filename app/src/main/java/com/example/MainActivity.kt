@@ -49,6 +49,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,12 +69,14 @@ import com.example.data.PurrMoDatabase
 import com.example.engine.IncomingVideoRequest
 import com.example.engine.MediaExportHelper
 import com.example.engine.SharedVideoIntentParser
+import com.example.engine.TrimBoundTarget
 import com.example.service.PurrMoNotifications
 import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.AboutLicensesSheet
 import com.example.ui.components.CatEarBrandMark
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderQueueSheet
+import com.example.ui.components.TrimTimeWheelBottomSheet
 import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.StudioScreen
@@ -199,6 +202,8 @@ private fun PurrMoAppShell(
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showAboutSheet by rememberSaveable { mutableStateOf(false) }
+    var wheelPickerTarget by remember(uiState.sourceVideo?.uri) { mutableStateOf<TrimBoundTarget?>(null) }
+    var livePlayheadMs by remember(uiState.sourceVideo?.uri) { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(notificationClipId) {
@@ -518,6 +523,8 @@ private fun PurrMoAppShell(
                                 onPickVideo = viewModel::loadVideo,
                                 onTrySampleClip = viewModel::loadSampleCatClip,
                                 onUpdateTrim = viewModel::updateTrimRange,
+                                onOpenTrimWheel = { target -> wheelPickerTarget = target },
+                                onPlayheadChanged = { posMs -> livePlayheadMs = posMs },
                                 onSelectSpeed = viewModel::selectSpeedPreset,
                                 onSelectTargetFps = viewModel::selectTargetFps,
                                 onSelectSmoothness = viewModel::selectSmoothnessPreset,
@@ -577,6 +584,26 @@ private fun PurrMoAppShell(
 
         if (showAboutSheet) {
             AboutLicensesSheet(onDismiss = { showAboutSheet = false })
+        }
+
+        // Full-screen in-Activity overlay for Purr-cise Time Wheel so it uses MainActivity's
+        // exact edge-to-edge WindowInsets.navigationBars and never hides behind the gesture bar.
+        val activeSourceVideo = uiState.sourceVideo
+        val activeWheelTarget = wheelPickerTarget
+        if (activeSourceVideo != null && activeWheelTarget != null) {
+            TrimTimeWheelBottomSheet(
+                videoUri = activeSourceVideo.uri,
+                totalDurationMs = activeSourceVideo.durationMs,
+                initialStartMs = uiState.trimStartMs,
+                initialEndMs = uiState.trimEndMs,
+                initialTarget = activeWheelTarget,
+                currentPlayheadMs = livePlayheadMs,
+                speedFactor = uiState.speedPreset.factor,
+                onApplyTrim = { startMs, endMs ->
+                    viewModel.updateTrimRange(startMs, endMs, isCommitted = true)
+                },
+                onDismiss = { wheelPickerTarget = null },
+            )
         }
     }
 }

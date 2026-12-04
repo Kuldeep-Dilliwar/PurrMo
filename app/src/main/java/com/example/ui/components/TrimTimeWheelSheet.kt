@@ -2,8 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.view.Gravity
-import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,7 +46,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -73,7 +71,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -85,9 +82,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.example.R
 import com.example.engine.TrimBoundTarget
 import com.example.engine.TrimTimeWheelHelper
@@ -254,47 +248,33 @@ fun TrimTimeWheelBottomSheet(
         draftEndMs = nextEnd
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            decorFitsSystemWindows = true,
-        ),
-    ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.let { w ->
-                w.setLayout(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                w.setGravity(Gravity.BOTTOM)
-                w.setDimAmount(0.56f)
-            }
-        }
+    BackHandler(onBack = onDismiss)
 
-        BoxWithConstraints(
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        // Dimmed full-screen scrim covering TopAppBar & NavigationBar; tapping outside closes cleanly
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x8C1A0B13))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                )
+                .testTag("wheel_sheet_scrim"),
+        )
+
+        val maxSheetHeight = maxHeight * 0.92f
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val maxSheetHeight = maxHeight * 0.94f
-
-            // Transparent full-viewport outside-tap catcher (system window dim shades seamlessly)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                    .testTag("wheel_sheet_scrim"),
-            )
-
             // Bottom-anchored Strawberry Milk / Velvet Berry sheet surface (zero swipe-to-dismiss)
             Surface(
                 shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
@@ -728,7 +708,7 @@ fun TrimTimeWheelBottomSheet(
                         Spacer(modifier = Modifier.height(4.dp))
                     }
 
-                    // 3. Permanently Pinned Bottom Action Footer (never scrolls off-screen or hides behind nav bar)
+                    // 3. Permanently Pinned Bottom Action Footer (uses Activity's exact navigationBarsPadding)
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                     )
@@ -736,7 +716,7 @@ fun TrimTimeWheelBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
