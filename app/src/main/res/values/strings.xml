@@ -90,11 +90,13 @@
     <string name="audio_original_label">Original Audio</string>
     <string name="audio_keep_all_tracks">Keep All %1$d Tracks</string>
     <string name="audio_no_audio_label">No Audio</string>
-    <string name="audio_tracks_detected_hint">All %1$d audio tracks preserved with language labels.</string>
+    <string name="audio_tracks_detected_hint">All %1$d audio tracks preserved with names &amp; language labels.</string>
+    <string name="audio_tracks_named_hint">Preserving: %1$s</string>
     <string name="label_subtitles">Subtitles</string>
     <string name="subtitles_keep_label">Keep Soft (%1$d)</string>
     <string name="subtitles_off_label">No Subtitles</string>
-    <string name="subtitles_soft_hint">Soft toggleable MP4 subtitles (tx3g), synced to your trim &amp; speed.</string>
+    <string name="subtitles_soft_hint">Soft toggleable MP4 subtitles (tx3g), synced to your trim &amp; speed — all tracks kept even if quiet in trim.</string>
+    <string name="subtitles_bitmap_skipped_note">%1$d image-based subtitle track(s) (PGS/VobSub) can\'t be stored as MP4 text.</string>
     <string name="speed_half_desc">2× slower · 1 GPU frame</string>
     <string name="speed_quarter_desc">4× slower · 3 GPU frames</string>
     <string name="speed_eighth_desc">8× slower · 7 GPU frames</string>

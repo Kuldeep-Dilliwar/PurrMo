@@ -85,9 +85,11 @@ object SlowMoVideoProcessor {
                     extractor = MediaExtractor().apply { setDataSource(context, inputUri, null) }
                     val videoTrackIndex = findTrack(extractor, "video/")
                         ?: throw IllegalStateException("No video track found in selected file.")
+                    val containerMeta = MediaExportHelper.resolveLocalFile(context, inputUri)
+                        ?.let { ContainerTrackInspector.inspect(it) }
                     var audioTrackCount = 0
                     var firstAudioMime: String? = null
-                    var subtitleTrackCount = 0
+                    var extractorSubtitleCount = 0
                     for (i in 0 until extractor.trackCount) {
                         val m = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
                         when {
@@ -96,10 +98,17 @@ object SlowMoVideoProcessor {
                                 audioTrackCount++
                             }
                             SubtitleTrackConverter.isSupportedTextSubtitleMime(m) -> {
-                                subtitleTrackCount++
+                                extractorSubtitleCount++
                             }
                         }
                     }
+                    val subtitleTrackCount = max(
+                        extractorSubtitleCount,
+                        containerMeta?.textSubtitleTracks?.size ?: 0,
+                    )
+                    val hasNamedAudioMetadata = containerMeta?.audioTracks?.any {
+                        !it.name.isNullOrBlank() || !it.languageBcp47.isNullOrBlank()
+                    } == true
                     val willIncludeAudio = !muteAudio && audioTrackCount > 0
                     val willIncludeSubtitles = preserveSubtitles && subtitleTrackCount > 0
                     val willRemuxTracks = willIncludeAudio || willIncludeSubtitles
@@ -663,7 +672,13 @@ object SlowMoVideoProcessor {
                         }
 
                         val needsMultiTrackMux = willIncludeSubtitles ||
-                            (willIncludeAudio && (audioTrackCount > 1 || firstAudioMime != MediaFormat.MIMETYPE_AUDIO_AAC))
+                            (
+                                willIncludeAudio && (
+                                    audioTrackCount > 1 ||
+                                        firstAudioMime != MediaFormat.MIMETYPE_AUDIO_AAC ||
+                                        hasNamedAudioMetadata
+                                    )
+                                )
 
                         var merged = false
                         if (needsMultiTrackMux) {

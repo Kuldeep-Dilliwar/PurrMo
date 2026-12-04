@@ -278,6 +278,8 @@ data class MediaTrackInfo(
     val languageBadge: String?,
     val displayLabel: String,
     val isSubtitle: Boolean,
+    val trackName: String? = null,
+    val languageBcp47: String? = null,
 )
 
 data class VideoMetadata(
@@ -291,6 +293,7 @@ data class VideoMetadata(
     val hasAudio: Boolean,
     val audioTracks: List<MediaTrackInfo> = emptyList(),
     val subtitleTracks: List<MediaTrackInfo> = emptyList(),
+    val bitmapSubtitleCount: Int = 0,
     val filmstripThumbnails: List<Bitmap> = emptyList(),
 ) {
     val displayWidth: Int get() = if (rotation == 90 || rotation == 270) height else width

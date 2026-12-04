@@ -63,26 +63,37 @@ object SubtitleTrackConverter {
 
     private val ISO_639_1_TO_2 = mapOf(
         "ar" to "ara",
+        "bg" to "bul",
         "bn" to "ben",
+        "ca" to "cat",
         "cs" to "ces",
         "da" to "dan",
         "de" to "deu",
         "el" to "ell",
         "en" to "eng",
         "es" to "spa",
+        "et" to "est",
+        "eu" to "eus",
         "fa" to "fas",
         "fi" to "fin",
         "fr" to "fra",
+        "gl" to "glg",
         "he" to "heb",
         "hi" to "hin",
+        "hr" to "hrv",
         "hu" to "hun",
         "id" to "ind",
+        "is" to "isl",
         "it" to "ita",
         "ja" to "jpn",
+        "kn" to "kan",
         "ko" to "kor",
+        "lt" to "lit",
+        "lv" to "lav",
         "ml" to "mal",
         "mr" to "mar",
         "ms" to "msa",
+        "nb" to "nob",
         "nl" to "nld",
         "no" to "nor",
         "pa" to "pan",
@@ -90,10 +101,14 @@ object SubtitleTrackConverter {
         "pt" to "por",
         "ro" to "ron",
         "ru" to "rus",
+        "sk" to "slk",
+        "sl" to "slv",
+        "sr" to "srp",
         "sv" to "swe",
         "ta" to "tam",
         "te" to "tel",
         "th" to "tha",
+        "tl" to "fil",
         "tr" to "tur",
         "uk" to "ukr",
         "ur" to "urd",
@@ -103,35 +118,59 @@ object SubtitleTrackConverter {
 
     private val ISO_639_2_DISPLAY_NAMES = mapOf(
         "ara" to "Arabic",
+        "baq" to "Basque",
         "ben" to "Bengali",
+        "bul" to "Bulgarian",
+        "cat" to "Catalan",
         "ces" to "Czech",
+        "cze" to "Czech",
         "dan" to "Danish",
         "deu" to "German",
+        "dut" to "Dutch",
         "ell" to "Greek",
         "eng" to "English",
+        "est" to "Estonian",
+        "eus" to "Basque",
         "spa" to "Spanish",
         "fas" to "Persian",
+        "per" to "Persian",
+        "fil" to "Filipino",
         "fin" to "Finnish",
         "fra" to "French",
         "fre" to "French",
         "ger" to "German",
+        "glg" to "Galician",
+        "gre" to "Greek",
         "heb" to "Hebrew",
         "hin" to "Hindi",
+        "hrv" to "Croatian",
         "hun" to "Hungarian",
+        "ice" to "Icelandic",
         "ind" to "Indonesian",
+        "isl" to "Icelandic",
         "ita" to "Italian",
         "jpn" to "Japanese",
+        "kan" to "Kannada",
         "kor" to "Korean",
+        "lav" to "Latvian",
+        "lit" to "Lithuanian",
         "mal" to "Malayalam",
         "mar" to "Marathi",
+        "may" to "Malay",
         "msa" to "Malay",
         "nld" to "Dutch",
+        "nob" to "Norwegian",
         "nor" to "Norwegian",
         "pan" to "Punjabi",
         "pol" to "Polish",
         "por" to "Portuguese",
         "ron" to "Romanian",
+        "rum" to "Romanian",
         "rus" to "Russian",
+        "slk" to "Slovak",
+        "slo" to "Slovak",
+        "slv" to "Slovenian",
+        "srp" to "Serbian",
         "swe" to "Swedish",
         "tam" to "Tamil",
         "tel" to "Telugu",
@@ -209,10 +248,10 @@ object SubtitleTrackConverter {
     fun extractCleanText(mimeType: String, payload: ByteArray): String {
         if (payload.isEmpty()) return ""
         val lowerMime = mimeType.lowercase(Locale.US)
-        val rawText = if (lowerMime == "text/3gpp-tt") {
-            decodeTx3gPayload(payload)
-        } else {
-            String(payload, StandardCharsets.UTF_8)
+        val rawText = when (lowerMime) {
+            "text/3gpp-tt" -> decodeTx3gPayload(payload)
+            "text/vtt" -> decodeMp4WvttOrPlainUtf8(payload)
+            else -> String(payload, StandardCharsets.UTF_8)
         }
         if (rawText.isBlank()) return ""
 
@@ -247,6 +286,10 @@ object SubtitleTrackConverter {
      * Trims, shifts against [videoOriginPtsUs], speed-scales by `1 / speedFactor`, and compiles
      * raw cues into a monotonic, gap-free sequence of `tx3g` samples (with explicit empty clear
      * cues so captions vanish at the exact scaled end time).
+     *
+     * When [keepTrackWhenQuiet] is true and no dialogue falls inside the trimmed window, emits a
+     * single silent `[0x00, 0x00]` sample spanning [actualVideoDurationUs] so the subtitle track
+     * remains selectable in VLC and MX Player.
      */
     fun buildTimedTx3gSamples(
         rawCues: List<RawSubtitleCue>,
@@ -254,8 +297,12 @@ object SubtitleTrackConverter {
         videoEndPtsUs: Long,
         actualVideoDurationUs: Long,
         speedFactor: Float,
+        keepTrackWhenQuiet: Boolean = false,
     ): List<TimedTx3gSample> {
-        if (rawCues.isEmpty() || actualVideoDurationUs <= 0L) return emptyList()
+        if (actualVideoDurationUs <= 0L) return emptyList()
+        if (rawCues.isEmpty()) {
+            return if (keepTrackWhenQuiet) silentPlaceholderSample(actualVideoDurationUs) else emptyList()
+        }
         val safeSpeed = speedFactor.coerceIn(0.05f, 4.0f).toDouble()
         val safeOrigin = videoOriginPtsUs.coerceAtLeast(0L)
         val safeEnd = videoEndPtsUs.coerceAtLeast(safeOrigin + 1_000L)
@@ -294,7 +341,9 @@ object SubtitleTrackConverter {
             scaled.add(ScaledCue(newStartUs, newEndUs, clean))
         }
 
-        if (scaled.isEmpty()) return emptyList()
+        if (scaled.isEmpty()) {
+            return if (keepTrackWhenQuiet) silentPlaceholderSample(actualVideoDurationUs) else emptyList()
+        }
 
         // 2. Resolve any overlaps monotonically (if cue B starts before cue A ends, trim A cleanly)
         val nonOverlapping = mutableListOf<ScaledCue>()
@@ -312,7 +361,9 @@ object SubtitleTrackConverter {
             }
             nonOverlapping.add(cue)
         }
-        if (nonOverlapping.isEmpty()) return emptyList()
+        if (nonOverlapping.isEmpty()) {
+            return if (keepTrackWhenQuiet) silentPlaceholderSample(actualVideoDurationUs) else emptyList()
+        }
 
         // 3. Emit gap-free timeline of tx3g samples + explicit [0x00, 0x00] clear cues
         val emptyPayload = byteArrayOf(0, 0)
@@ -354,6 +405,59 @@ object SubtitleTrackConverter {
         }
 
         return out
+    }
+
+    private fun silentPlaceholderSample(durationUs: Long): List<TimedTx3gSample> = listOf(
+        TimedTx3gSample(
+            startTimeUs = 0L,
+            durationUs = durationUs.coerceAtLeast(1_000L),
+            payload = byteArrayOf(0, 0),
+            plainText = "",
+        ),
+    )
+
+    /**
+     * Unwraps ISO/IEC 14496-30 MP4 `wvtt` cue boxes (`vttc` -> `payl` UTF-8 text; `vtte` empty)
+     * when present, otherwise treats the payload as plain UTF-8 WebVTT text (e.g. from MKV).
+     */
+    private fun decodeMp4WvttOrPlainUtf8(payload: ByteArray): String {
+        if (payload.size >= 8) {
+            val topType = String(payload, 4, 4, StandardCharsets.US_ASCII)
+            if (topType == "vtte") return ""
+            if (topType == "vttc") {
+                val cues = mutableListOf<String>()
+                var pos = 0
+                while (pos + 8 <= payload.size) {
+                    val boxSize = readBeInt(payload, pos)
+                    if (boxSize < 8 || pos + boxSize > payload.size) break
+                    val boxType = String(payload, pos + 4, 4, StandardCharsets.US_ASCII)
+                    if (boxType == "vttc") {
+                        var inner = pos + 8
+                        val boxEnd = pos + boxSize
+                        while (inner + 8 <= boxEnd) {
+                            val childSize = readBeInt(payload, inner)
+                            if (childSize < 8 || inner + childSize > boxEnd) break
+                            val childType = String(payload, inner + 4, 4, StandardCharsets.US_ASCII)
+                            if (childType == "payl" && childSize > 8) {
+                                val text = String(payload, inner + 8, childSize - 8, StandardCharsets.UTF_8).trim()
+                                if (text.isNotEmpty()) cues.add(text)
+                            }
+                            inner += childSize
+                        }
+                    }
+                    pos += boxSize
+                }
+                return cues.joinToString("\n")
+            }
+        }
+        return String(payload, StandardCharsets.UTF_8)
+    }
+
+    private fun readBeInt(bytes: ByteArray, offset: Int): Int {
+        return ((bytes[offset].toInt() and 0xFF) shl 24) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+            (bytes[offset + 3].toInt() and 0xFF)
     }
 
     private fun decodeTx3gPayload(payload: ByteArray): String {

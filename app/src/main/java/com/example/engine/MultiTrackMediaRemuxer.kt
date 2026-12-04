@@ -72,34 +72,61 @@ object MultiTrackMediaRemuxer {
 
             val (sps, pps) = extractAvcSpsPps(videoFormat) ?: return false
 
+            val localFile = MediaExportHelper.resolveLocalFile(context, originalUri)
+            val containerMeta = localFile?.let { ContainerTrackInspector.inspect(it) }
+
             probeExtractor.setDataSource(context, originalUri, null)
             val audioTrackIndices = mutableListOf<Int>()
-            val subtitleTrackIndices = mutableListOf<Int>()
+            val extractorSubtitleTrackIndices = mutableListOf<Int>()
             for (i in 0 until probeExtractor.trackCount) {
                 val mime = probeExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
                 when {
                     includeAudio && mime.startsWith("audio/") -> audioTrackIndices.add(i)
                     includeSubtitles && SubtitleTrackConverter.isSupportedTextSubtitleMime(mime) ->
-                        subtitleTrackIndices.add(i)
+                        extractorSubtitleTrackIndices.add(i)
                 }
             }
 
-            if (audioTrackIndices.isEmpty() && subtitleTrackIndices.isEmpty()) {
+            val useContainerSubtitles = includeSubtitles &&
+                localFile != null &&
+                containerMeta != null &&
+                containerMeta.textSubtitleTracks.isNotEmpty()
+            val subtitleCountToProcess = if (useContainerSubtitles) {
+                containerMeta.textSubtitleTracks.size
+            } else if (includeSubtitles) {
+                extractorSubtitleTrackIndices.size
+            } else {
+                0
+            }
+
+            if (audioTrackIndices.isEmpty() && subtitleCountToProcess == 0) {
                 return false
             }
 
-            val totalWorkItems = (audioTrackIndices.size + subtitleTrackIndices.size).coerceAtLeast(1)
-            var completedItems = 0
+            val totalWorkUnits = (audioTrackIndices.size + if (subtitleCountToProcess > 0) 1 else 0)
+                .coerceAtLeast(1)
+            var completedUnits = 0
 
-            // 1. Prepare all audio tracks
+            // Resolve at most ONE default audio track so alternate_group=1 plays cleanly in VLC & MX Player
+            val defaultAudioOrdinal = containerMeta?.audioTracks
+                ?.indexOfFirst { it.isDefault }
+                ?.takeIf { it >= 0 }
+                ?: 0
+
+            // 1. Prepare all audio tracks with real container names & languages
             val preparedAudioTracks = mutableListOf<PreparedAudioTrack>()
             for ((idx, trackIdx) in audioTrackIndices.withIndex()) {
                 if (isCancelled.get()) return false
                 val fmt = probeExtractor.getTrackFormat(trackIdx)
-                val rawLang = readLanguageSafe(fmt)
-                val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
-                val trackLabel = SubtitleTrackConverter.displayLanguageName(rawLang, idx + 1)
-                val progressBase = completedItems.toFloat() / totalWorkItems.toFloat()
+                val containerAudio = containerMeta?.audioTracks?.getOrNull(idx)
+                val extractorLang = readLanguageSafe(fmt)
+                val iso3 = containerAudio?.languageIso3?.takeIf { it != "und" }
+                    ?: SubtitleTrackConverter.normalizeLanguageToIso639_2(extractorLang)
+                val bcp47 = containerAudio?.languageBcp47
+                val trackLabel = containerAudio?.resolveDisplayTitle(idx + 1)
+                    ?: SubtitleTrackConverter.displayLanguageName(extractorLang, idx + 1)
+                val isDefaultTrack = idx == defaultAudioOrdinal
+                val progressBase = completedUnits.toFloat() / totalWorkUnits.toFloat()
                 val stageText = if (audioTrackIndices.size > 1) {
                     "Preparing audio ${idx + 1}/${audioTrackIndices.size} ($trackLabel)…"
                 } else if (speedFactor >= 0.99f) {
@@ -107,7 +134,7 @@ object MultiTrackMediaRemuxer {
                 } else {
                     "Stretching slow-mo soundtrack…"
                 }
-                onProgress?.invoke(progressBase * 0.70f, stageText)
+                onProgress?.invoke(progressBase * 0.65f, stageText)
 
                 val prepared = runCatching {
                     prepareAudioTrack(
@@ -116,7 +143,9 @@ object MultiTrackMediaRemuxer {
                         trackIndex = trackIdx,
                         inFormat = fmt,
                         languageIso3 = iso3,
+                        languageBcp47 = bcp47,
                         trackName = trackLabel,
+                        isDefault = isDefaultTrack,
                         videoOriginPtsUs = videoOriginPtsUs,
                         videoEndPtsUs = videoEndPtsUs,
                         actualVideoDurationUs = actualVideoDurationUs,
@@ -130,48 +159,95 @@ object MultiTrackMediaRemuxer {
                 if (prepared != null && prepared.packets.isNotEmpty()) {
                     preparedAudioTracks.add(prepared)
                 }
-                completedItems++
+                completedUnits++
             }
 
-            // 2. Prepare all soft subtitle tracks (converted to tx3g)
+            // 2. Prepare all soft subtitle tracks (prefer 1-pass pure-Kotlin MKV/MP4 parser so
+            //    all 37+ ASS/SSA/SRT/VTT/tx3g tracks & real names survive Android MediaExtractor)
             val preparedSubtitleTracks = mutableListOf<PreparedSubtitleTrack>()
-            for ((idx, trackIdx) in subtitleTrackIndices.withIndex()) {
+            if (useContainerSubtitles) {
                 if (isCancelled.get()) return false
-                val fmt = probeExtractor.getTrackFormat(trackIdx)
-                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
-                val rawLang = readLanguageSafe(fmt)
-                val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
-                val trackLabel = SubtitleTrackConverter.displayLanguageName(rawLang, idx + 1)
-                val progressBase = completedItems.toFloat() / totalWorkItems.toFloat()
+                val subTracks = containerMeta.textSubtitleTracks
+                val progressBase = completedUnits.toFloat() / totalWorkUnits.toFloat()
                 onProgress?.invoke(
-                    progressBase * 0.70f,
-                    "Syncing subtitles ${idx + 1}/${subtitleTrackIndices.size} ($trackLabel)…",
+                    progressBase * 0.65f,
+                    "Syncing ${subTracks.size} subtitle track${if (subTracks.size == 1) "" else "s"}…",
                 )
-
-                val prepared = runCatching {
-                    prepareSubtitleTrack(
-                        context = context,
-                        originalUri = originalUri,
-                        trackIndex = trackIdx,
-                        mimeType = mime,
-                        languageIso3 = iso3,
-                        trackName = trackLabel,
-                        videoWidth = videoWidth,
-                        videoHeight = videoHeight,
+                val extractedCuesByTrackId = ContainerTrackInspector.extractAllSubtitleCues(
+                    file = localFile,
+                    metadata = containerMeta,
+                    windowStartUs = videoOriginPtsUs,
+                    windowEndUs = videoEndPtsUs,
+                    isCancelled = { isCancelled.get() },
+                )
+                val defaultSubIdx = subTracks.indexOfFirst { it.isDefault }
+                for ((idx, subTrack) in subTracks.withIndex()) {
+                    if (isCancelled.get()) return false
+                    val rawCues = extractedCuesByTrackId[subTrack.containerTrackId].orEmpty()
+                    val timedSamples = SubtitleTrackConverter.buildTimedTx3gSamples(
+                        rawCues = rawCues,
                         videoOriginPtsUs = videoOriginPtsUs,
                         videoEndPtsUs = videoEndPtsUs,
                         actualVideoDurationUs = actualVideoDurationUs,
                         speedFactor = speedFactor,
-                        isCancelled = isCancelled,
+                        keepTrackWhenQuiet = true,
                     )
-                }.onFailure { err ->
-                    Log.w(TAG, "Skipping subtitle track #$trackIdx ($trackLabel): ${err.message}")
-                }.getOrNull()
-
-                if (prepared != null && prepared.samples.isNotEmpty()) {
-                    preparedSubtitleTracks.add(prepared)
+                    if (timedSamples.isNotEmpty()) {
+                        preparedSubtitleTracks.add(
+                            PreparedSubtitleTrack(
+                                config = MultiTrackMp4Muxer.SubtitleTrackConfig(
+                                    videoWidth = videoWidth,
+                                    videoHeight = videoHeight,
+                                    languageIso3 = subTrack.languageIso3,
+                                    languageBcp47 = subTrack.languageBcp47,
+                                    trackName = subTrack.resolveDisplayTitle(idx + 1),
+                                    isDefault = idx == defaultSubIdx,
+                                ),
+                                samples = timedSamples,
+                            ),
+                        )
+                    }
                 }
-                completedItems++
+                completedUnits++
+            } else if (includeSubtitles && extractorSubtitleTrackIndices.isNotEmpty()) {
+                for ((idx, trackIdx) in extractorSubtitleTrackIndices.withIndex()) {
+                    if (isCancelled.get()) return false
+                    val fmt = probeExtractor.getTrackFormat(trackIdx)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                    val rawLang = readLanguageSafe(fmt)
+                    val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
+                    val trackLabel = SubtitleTrackConverter.displayLanguageName(rawLang, idx + 1)
+                    val progressBase = completedUnits.toFloat() / totalWorkUnits.toFloat()
+                    onProgress?.invoke(
+                        progressBase * 0.65f,
+                        "Syncing subtitles ${idx + 1}/${extractorSubtitleTrackIndices.size} ($trackLabel)…",
+                    )
+
+                    val prepared = runCatching {
+                        prepareSubtitleTrack(
+                            context = context,
+                            originalUri = originalUri,
+                            trackIndex = trackIdx,
+                            mimeType = mime,
+                            languageIso3 = iso3,
+                            trackName = trackLabel,
+                            videoWidth = videoWidth,
+                            videoHeight = videoHeight,
+                            videoOriginPtsUs = videoOriginPtsUs,
+                            videoEndPtsUs = videoEndPtsUs,
+                            actualVideoDurationUs = actualVideoDurationUs,
+                            speedFactor = speedFactor,
+                            isCancelled = isCancelled,
+                        )
+                    }.onFailure { err ->
+                        Log.w(TAG, "Skipping subtitle track #$trackIdx ($trackLabel): ${err.message}")
+                    }.getOrNull()
+
+                    if (prepared != null && prepared.samples.isNotEmpty()) {
+                        preparedSubtitleTracks.add(prepared)
+                    }
+                }
+                completedUnits++
             }
 
             if (isCancelled.get()) return false
@@ -284,7 +360,9 @@ object MultiTrackMediaRemuxer {
         trackIndex: Int,
         inFormat: MediaFormat,
         languageIso3: String,
+        languageBcp47: String?,
         trackName: String,
+        isDefault: Boolean,
         videoOriginPtsUs: Long,
         videoEndPtsUs: Long,
         actualVideoDurationUs: Long,
@@ -300,7 +378,9 @@ object MultiTrackMediaRemuxer {
                 trackIndex = trackIndex,
                 inFormat = inFormat,
                 languageIso3 = languageIso3,
+                languageBcp47 = languageBcp47,
                 trackName = trackName,
+                isDefault = isDefault,
                 videoOriginPtsUs = videoOriginPtsUs,
                 actualVideoDurationUs = actualVideoDurationUs,
                 isCancelled = isCancelled,
@@ -315,7 +395,9 @@ object MultiTrackMediaRemuxer {
             trackIndex = trackIndex,
             inFormat = inFormat,
             languageIso3 = languageIso3,
+            languageBcp47 = languageBcp47,
             trackName = trackName,
+            isDefault = isDefault,
             videoOriginPtsUs = videoOriginPtsUs,
             videoEndPtsUs = videoEndPtsUs,
             actualVideoDurationUs = actualVideoDurationUs,
@@ -330,7 +412,9 @@ object MultiTrackMediaRemuxer {
         trackIndex: Int,
         inFormat: MediaFormat,
         languageIso3: String,
+        languageBcp47: String?,
         trackName: String,
+        isDefault: Boolean,
         videoOriginPtsUs: Long,
         actualVideoDurationUs: Long,
         isCancelled: AtomicBoolean,
@@ -385,8 +469,10 @@ object MultiTrackMediaRemuxer {
                     channelCount = channelCount,
                     audioSpecificConfig = asc,
                     languageIso3 = languageIso3,
+                    languageBcp47 = languageBcp47,
                     trackName = trackName,
                     averageBitrate = bitrate.coerceIn(64_000, 384_000),
+                    isDefault = isDefault,
                 ),
                 packets = packets,
             )
@@ -401,7 +487,9 @@ object MultiTrackMediaRemuxer {
         trackIndex: Int,
         inFormat: MediaFormat,
         languageIso3: String,
+        languageBcp47: String?,
         trackName: String,
+        isDefault: Boolean,
         videoOriginPtsUs: Long,
         videoEndPtsUs: Long,
         actualVideoDurationUs: Long,
@@ -615,8 +703,10 @@ object MultiTrackMediaRemuxer {
                     channelCount = outChannels,
                     audioSpecificConfig = finalAsc,
                     languageIso3 = languageIso3,
+                    languageBcp47 = languageBcp47,
                     trackName = trackName,
                     averageBitrate = encBitrate,
+                    isDefault = isDefault,
                 ),
                 packets = packets,
             )
@@ -676,8 +766,9 @@ object MultiTrackMediaRemuxer {
                 videoEndPtsUs = videoEndPtsUs,
                 actualVideoDurationUs = actualVideoDurationUs,
                 speedFactor = speedFactor,
+                keepTrackWhenQuiet = true,
             )
-            if (timedSamples.none { it.plainText.isNotBlank() }) return null
+            if (timedSamples.isEmpty()) return null
 
             PreparedSubtitleTrack(
                 config = MultiTrackMp4Muxer.SubtitleTrackConfig(

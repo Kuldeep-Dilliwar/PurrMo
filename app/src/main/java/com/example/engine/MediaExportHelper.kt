@@ -30,7 +30,9 @@ object MediaExportHelper {
         var hasAudio = false
         var detectedFps = 30
         val audioTracks = mutableListOf<MediaTrackInfo>()
-        val subtitleTracks = mutableListOf<MediaTrackInfo>()
+        val extractorSubtitleTracks = mutableListOf<MediaTrackInfo>()
+        val localFile = resolveLocalFile(context, uri)
+        val containerMeta = localFile?.let { ContainerTrackInspector.inspect(it) }
 
         try {
             retriever.setDataSource(context, uri)
@@ -58,14 +60,22 @@ object MediaExportHelper {
                         }
                         mime.startsWith("audio/") -> {
                             hasAudio = true
-                            val rawLang = if (fmt.containsKey(MediaFormat.KEY_LANGUAGE)) {
+                            val audioOrdinal = audioTracks.size
+                            val containerAudio = containerMeta?.audioTracks?.getOrNull(audioOrdinal)
+                            val extractorLang = if (fmt.containsKey(MediaFormat.KEY_LANGUAGE)) {
                                 runCatching { fmt.getString(MediaFormat.KEY_LANGUAGE) }.getOrNull()
                             } else {
                                 null
                             }
-                            val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
-                            val badge = SubtitleTrackConverter.shortLanguageBadge(rawLang)
-                            val langName = SubtitleTrackConverter.displayLanguageName(rawLang, audioTracks.size + 1)
+                            val iso3 = containerAudio?.languageIso3?.takeIf { it != "und" }
+                                ?: SubtitleTrackConverter.normalizeLanguageToIso639_2(extractorLang)
+                            val bcp47 = containerAudio?.languageBcp47
+                            val badge = SubtitleTrackConverter.shortLanguageBadge(iso3)
+                            val realName = containerAudio?.name?.trim()?.takeIf { it.isNotEmpty() }
+                            val baseLabel = realName ?: SubtitleTrackConverter.displayLanguageName(
+                                bcp47 ?: iso3,
+                                audioOrdinal + 1,
+                            )
                             val codecTag = shortCodecLabel(mime)
                             audioTracks.add(
                                 MediaTrackInfo(
@@ -73,8 +83,10 @@ object MediaExportHelper {
                                     mimeType = mime,
                                     languageIso3 = iso3,
                                     languageBadge = badge,
-                                    displayLabel = if (codecTag != null) "$langName · $codecTag" else langName,
+                                    displayLabel = if (realName != null || codecTag == null) baseLabel else "$baseLabel · $codecTag",
                                     isSubtitle = false,
+                                    trackName = realName,
+                                    languageBcp47 = bcp47,
                                 ),
                             )
                         }
@@ -86,9 +98,9 @@ object MediaExportHelper {
                             }
                             val iso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(rawLang)
                             val badge = SubtitleTrackConverter.shortLanguageBadge(rawLang)
-                            val langName = SubtitleTrackConverter.displayLanguageName(rawLang, subtitleTracks.size + 1)
+                            val langName = SubtitleTrackConverter.displayLanguageName(rawLang, extractorSubtitleTracks.size + 1)
                             val codecTag = shortCodecLabel(mime)
-                            subtitleTracks.add(
+                            extractorSubtitleTracks.add(
                                 MediaTrackInfo(
                                     trackIndex = i,
                                     mimeType = mime,
@@ -104,6 +116,31 @@ object MediaExportHelper {
             } finally {
                 runCatching { extractor.release() }
             }
+
+            // Prefer pure-Kotlin MKV/MP4 container subtitle discovery (Android MediaExtractor hides
+            // MKV ASS/SSA/VTT/SRT tracks and strips MP4/MKV track names).
+            val finalSubtitleTracks = if (containerMeta != null && containerMeta.textSubtitleTracks.isNotEmpty()) {
+                containerMeta.textSubtitleTracks.mapIndexed { idx, ct ->
+                    val mime = when (containerMeta.containerType) {
+                        ContainerType.MKV -> MatroskaTrackParser.mkvCodecIdToMime(ct.codecId)
+                        ContainerType.MP4 -> Mp4ContainerTrackParser.mp4FourCcToMime(ct.codecId)
+                        ContainerType.UNKNOWN -> "text/plain"
+                    }
+                    MediaTrackInfo(
+                        trackIndex = ct.containerTrackId,
+                        mimeType = mime,
+                        languageIso3 = ct.languageIso3,
+                        languageBadge = SubtitleTrackConverter.shortLanguageBadge(ct.languageIso3),
+                        displayLabel = ct.resolveDisplayTitle(idx + 1),
+                        isSubtitle = true,
+                        trackName = ct.name,
+                        languageBcp47 = ct.languageBcp47,
+                    )
+                }
+            } else {
+                extractorSubtitleTracks
+            }
+            val bitmapSubCount = containerMeta?.bitmapSubtitleTracks?.size ?: 0
 
             // Extract 8 lightweight filmstrip thumbnails across the clip
             val thumbCount = 8
@@ -136,12 +173,25 @@ object MediaExportHelper {
                 fps = detectedFps,
                 hasAudio = hasAudio,
                 audioTracks = audioTracks,
-                subtitleTracks = subtitleTracks,
+                subtitleTracks = finalSubtitleTracks,
+                bitmapSubtitleCount = bitmapSubCount,
                 filmstripThumbnails = thumbnails,
             )
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    /**
+     * Resolves a readable local [File] for a staged `file://` video URI so PurrMo's pure-Kotlin
+     * MKV/MP4 container parsers can read real track titles and subtitle cues directly.
+     */
+    fun resolveLocalFile(context: Context, uri: Uri): File? {
+        if (uri.scheme == "file" || uri.scheme == null) {
+            val path = uri.path ?: return null
+            return File(path).takeIf { it.exists() && it.isFile && it.canRead() }
+        }
+        return null
     }
 
     private fun shortCodecLabel(mimeType: String): String? = when (mimeType.lowercase()) {

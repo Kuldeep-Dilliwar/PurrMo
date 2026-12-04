@@ -34,16 +34,20 @@ class MultiTrackMp4Muxer(outputFile: File) : Closeable {
         val channelCount: Int,
         val audioSpecificConfig: ByteArray,
         val languageIso3: String = "und",
+        val languageBcp47: String? = null,
         val trackName: String = "Audio",
         val averageBitrate: Int = 192_000,
+        val isDefault: Boolean? = null,
     )
 
     data class SubtitleTrackConfig(
         val videoWidth: Int,
         val videoHeight: Int,
         val languageIso3: String = "und",
+        val languageBcp47: String? = null,
         val trackName: String = "Subtitles",
         val timescale: Int = 1_000,
+        val isDefault: Boolean? = null,
     )
 
     private enum class TrackKind { VIDEO, AUDIO, SUBTITLE }
@@ -53,6 +57,7 @@ class MultiTrackMp4Muxer(outputFile: File) : Closeable {
         val kind: TrackKind,
         val timescale: Int,
         val languageIso3: String,
+        val languageBcp47: String? = null,
         val trackName: String,
         val videoConfig: VideoTrackConfig? = null,
         val audioConfig: AudioTrackConfig? = null,
@@ -121,9 +126,10 @@ class MultiTrackMp4Muxer(outputFile: File) : Closeable {
                 kind = TrackKind.AUDIO,
                 timescale = config.sampleRate.coerceAtLeast(8_000),
                 languageIso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(config.languageIso3),
+                languageBcp47 = config.languageBcp47?.trim()?.takeIf { it.isNotEmpty() },
                 trackName = config.trackName,
                 audioConfig = config,
-                isPrimaryInGroup = isFirstAudio,
+                isPrimaryInGroup = config.isDefault ?: isFirstAudio,
             ),
         )
         return trackId - 1
@@ -138,9 +144,10 @@ class MultiTrackMp4Muxer(outputFile: File) : Closeable {
                 kind = TrackKind.SUBTITLE,
                 timescale = config.timescale.coerceAtLeast(1_000),
                 languageIso3 = SubtitleTrackConverter.normalizeLanguageToIso639_2(config.languageIso3),
+                languageBcp47 = config.languageBcp47?.trim()?.takeIf { it.isNotEmpty() },
                 trackName = config.trackName,
                 subtitleConfig = config,
-                isPrimaryInGroup = isFirstSub,
+                isPrimaryInGroup = config.isDefault ?: isFirstSub,
             ),
         )
         return trackId - 1
@@ -323,8 +330,18 @@ class MultiTrackMp4Muxer(outputFile: File) : Closeable {
     private fun buildMdia(track: TrackState, deltas: IntArray, mediaDurationTicks: Long): ByteArray =
         buildBox("mdia") {
             write(buildMdhd(track.timescale, mediaDurationTicks, track.languageIso3))
+            val bcp47 = track.languageBcp47
+            if (!bcp47.isNullOrBlank()) {
+                write(buildElng(bcp47))
+            }
             write(buildHdlr(track))
             write(buildMinf(track, deltas))
+        }
+
+    private fun buildElng(bcp47: String): ByteArray =
+        buildFullBox("elng", version = 0, flags = 0) {
+            write(bcp47.toByteArray(StandardCharsets.UTF_8))
+            write(0) // null-terminated extended language tag (ISO/IEC 14496-12)
         }
 
     private fun buildMdhd(timescale: Int, durationTicks: Long, languageIso3: String): ByteArray =

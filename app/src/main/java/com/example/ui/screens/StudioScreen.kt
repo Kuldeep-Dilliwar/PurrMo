@@ -1743,18 +1743,33 @@ private fun StudioEditorContent(
                                 .testTag("audio_mute_chip"),
                         )
                     }
-                    if (!uiState.muteAudio && video.audioTracks.size > 1) {
-                        Text(
-                            text = stringResource(R.string.audio_tracks_detected_hint, video.audioTracks.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (!uiState.muteAudio && video.audioTracks.isNotEmpty()) {
+                        val namedLabels = video.audioTracks.mapNotNull { it.trackName }.take(4)
+                        val hintText = when {
+                            namedLabels.isNotEmpty() -> {
+                                val overflow = (video.audioTracks.size - namedLabels.size).coerceAtLeast(0)
+                                val joined = namedLabels.joinToString(" · ") + if (overflow > 0) " · +$overflow" else ""
+                                stringResource(R.string.audio_tracks_named_hint, joined)
+                            }
+                            video.audioTracks.size > 1 ->
+                                stringResource(R.string.audio_tracks_detected_hint, video.audioTracks.size)
+                            else -> null
+                        }
+                        if (hintText != null) {
+                            Text(
+                                text = hintText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
-                // 5. Soft Subtitles Toggle (auto-revealed whenever embedded text subtitles exist)
+                // 5. Soft Subtitles Toggle (auto-revealed whenever embedded text or bitmap subtitles exist)
                 AnimatedVisibility(
-                    visible = video.hasSubtitles,
+                    visible = video.hasSubtitles || video.bitmapSubtitleCount > 0,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
@@ -1773,63 +1788,75 @@ private fun StudioEditorContent(
                                 TrackLanguageBadgeRow(badges = subtitleBadges)
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            FilterChip(
-                                selected = uiState.preserveSubtitles,
-                                onClick = { onSetPreserveSubtitles(true) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PurrMoIcons.Subtitles,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.subtitles_keep_label,
-                                            video.subtitleTracks.size,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("subtitles_keep_chip"),
-                            )
-                            FilterChip(
-                                selected = !uiState.preserveSubtitles,
-                                onClick = { onSetPreserveSubtitles(false) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PurrMoIcons.SubtitlesOff,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.subtitles_off_label),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("subtitles_off_chip"),
-                            )
+                        if (video.hasSubtitles) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FilterChip(
+                                    selected = uiState.preserveSubtitles,
+                                    onClick = { onSetPreserveSubtitles(true) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PurrMoIcons.Subtitles,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.subtitles_keep_label,
+                                                video.subtitleTracks.size,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("subtitles_keep_chip"),
+                                )
+                                FilterChip(
+                                    selected = !uiState.preserveSubtitles,
+                                    onClick = { onSetPreserveSubtitles(false) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PurrMoIcons.SubtitlesOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(R.string.subtitles_off_label),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("subtitles_off_chip"),
+                                )
+                            }
+                            if (uiState.preserveSubtitles) {
+                                Text(
+                                    text = stringResource(R.string.subtitles_soft_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                        if (uiState.preserveSubtitles) {
+                        if (video.bitmapSubtitleCount > 0) {
                             Text(
-                                text = stringResource(R.string.subtitles_soft_hint),
+                                text = stringResource(
+                                    R.string.subtitles_bitmap_skipped_note,
+                                    video.bitmapSubtitleCount,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
