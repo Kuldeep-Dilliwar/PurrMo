@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,9 +44,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.engine.TrimBoundTarget
+import com.example.engine.TrimTimeWheelHelper
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -64,6 +70,7 @@ fun TrimFilmstripBar(
     trimEndMs: Long,
     projectedOutputDurationMs: Long,
     onTrimChanged: (Long, Long) -> Unit,
+    onOpenTimeWheel: ((TrimBoundTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val safeTotalMs = totalDurationMs.coerceAtLeast(500L)
@@ -72,6 +79,7 @@ fun TrimFilmstripBar(
     val endFrac = (trimEndMs.toFloat() / safeTotalMs.toFloat()).coerceIn(startFrac, 1f)
     val trimmedMs = (trimEndMs - trimStartMs).coerceAtLeast(0L)
     val isTrimmed = trimStartMs > 20L || trimEndMs < safeTotalMs - 20L
+    val forceHours = TrimTimeWheelHelper.shouldShowHours(safeTotalMs)
 
     // Latest state references so continuous horizontal drag gestures never use stale bounds
     val currentStartMs by rememberUpdatedState(trimStartMs)
@@ -279,21 +287,25 @@ fun TrimFilmstripBar(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "In ${formatDurationMs(trimStartMs)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (draggingStart) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            TrimTimePillButton(
+                prefix = "In",
+                timeText = TrimTimeWheelHelper.formatClockTime(
+                    ms = trimStartMs,
+                    forceHours = forceHours,
+                    showMillis = (trimStartMs % 1000L) != 0L,
+                ),
+                highlighted = draggingStart,
+                contentDesc = stringResource(R.string.cd_trim_start_pill),
+                onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.START) },
+                enabled = onOpenTimeWheel != null,
+                modifier = Modifier.testTag("trim_in_time_pill"),
             )
 
             if (isTrimmed) {
@@ -301,10 +313,12 @@ fun TrimFilmstripBar(
                     onClick = { onTrimChanged(0L, safeTotalMs) },
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.testTag("trim_reset_button"),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("trim_reset_button"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -325,17 +339,82 @@ fun TrimFilmstripBar(
                 Text(
                     text = stringResource(R.string.trim_drag_hint),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp),
                 )
             }
 
+            TrimTimePillButton(
+                prefix = "Out",
+                timeText = TrimTimeWheelHelper.formatClockTime(
+                    ms = trimEndMs,
+                    forceHours = forceHours,
+                    showMillis = (trimEndMs % 1000L) != 0L,
+                ),
+                highlighted = draggingEnd,
+                contentDesc = stringResource(R.string.cd_trim_end_pill),
+                onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.END) },
+                enabled = onOpenTimeWheel != null,
+                modifier = Modifier.testTag("trim_out_time_pill"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrimTimePillButton(
+    prefix: String,
+    timeText: String,
+    highlighted: Boolean,
+    contentDesc: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            },
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = "$contentDesc ($timeText)" },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = PurrMoIcons.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
             Text(
-                text = "Out ${formatDurationMs(trimEndMs)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (draggingEnd) {
-                    MaterialTheme.colorScheme.primary
+                text = "$prefix $timeText",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (highlighted) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    MaterialTheme.colorScheme.onSurface
                 },
             )
         }

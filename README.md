@@ -37,6 +37,7 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ## What's New
 
+- **Cute Alarm-Style Trim Time Wheel ("Purr-cise Time Wheel")**: Tap the blush **`In`** or **`Out`** time pills beneath the filmstrip to open a swipe-safe magnetic spinning wheel picker (`MM:SS.MS` with 50ms precision, expanding automatically to `HH:MM:SS.MS` for 1-hour+ videos) with haptic ticks, a one-tap **Use current frame** playhead capture button, and **`10s` / `20s` / `30s` / `1m`** quick clip length chips — making 20-second slow-mo trims on long movies effortless!
 - **MKV & MP4 Track-Name & Full Subtitle Preservation**: Pure-Kotlin Matroska EBML (`MatroskaTrackParser`), ISO-BMFF (`Mp4ContainerTrackParser`), and multi-track MP4 muxer (`MultiTrackMp4Muxer` + `MultiTrackMediaRemuxer` + `SubtitleTrackConverter`) with **zero FFmpeg bloat** (~9 MB APK). Preserves **all audio tracks with their original track titles, ISO 639-2 + BCP-47 (`elng`) languages, and default flags** for VLC & MX Player (audio **ON by default**), transcodes Opus/Vorbis/AC-3/FLAC cleanly to AAC-LC, and extracts **all embedded text subtitle tracks** (`ASS`/`SSA`, `SRT`, `WebVTT`/`wvtt`, `tx3g`, `TTML`, including zlib-compressed MKV subtitles) in one fast streaming pass — keeping every track intact even when quiet inside a trimmed highlight!
 - **Dual Render Engine Selector (`Hybrid (CPU+GPU)` vs. `Zero-Copy (GPU)`) & GPU Thermal Control**: Pick your favorite engine right inside the Studio without swapping APKs — **Hybrid (CPU+GPU)** (default; multi-core DIS patch optical flow + GLES 3.0 GPU warp for cooler, cohesive motion) or **Zero-Copy (GPU)** (100% on-GPU `SurfaceTexture` OES Lucas-Kanade optical flow & warp with zero CPU pixel copies). In **Zero-Copy (GPU)** mode, toggle freely between **Smart Thermal** (adaptive GPU breather pacing via Android thermal APIs with full resolution & FPS) and **Uncapped** (maximum sustained GPU speed). Your preferences are remembered automatically and snapshotted per queued job!
 - **240 fps (*Zoomies*) & Frame-Locked Audio Sync**: Boost clips up to `240 fps` with a resolution-first hardware encoder ladder (`240 → 120 → 60 → 30 fps`), bit-exact 1× original audio passthrough, and duration-locked slow-mo soundtrack stretching.
@@ -185,11 +186,12 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **12 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **13 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `ZeroCopyGpuConfigTest`
   - `RenderEngineAndThermalTest`
   - `MultiTrackAndSubtitleTest`
+  - `TrimTimeWheelHelperTest`
   - `OutputResolutionHelperTest`
   - `RenderQueueOperationsTest`
   - `SharedVideoIntentParserTest`
@@ -228,12 +230,13 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 12 PurrMo unit test suites
+# Run all 13 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.ZeroCopyGpuConfigTest" \
   --tests "com.example.RenderEngineAndThermalTest" \
   --tests "com.example.MultiTrackAndSubtitleTest" \
+  --tests "com.example.TrimTimeWheelHelperTest" \
   --tests "com.example.OutputResolutionHelperTest" \
   --tests "com.example.RenderQueueOperationsTest" \
   --tests "com.example.SharedVideoIntentParserTest" \

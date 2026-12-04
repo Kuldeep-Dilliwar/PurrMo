@@ -178,9 +178,24 @@
     <string name="battery_boost_desc">Some phones pause apps when locked. Open App Info → Battery → Unrestricted so your queue finishes smoothly.</string>
     <string name="battery_boost_action">Battery Settings</string>
     <string name="trim_reset_full">Full Clip</string>
-    <string name="trim_drag_hint">Drag pink handles to trim</string>
+    <string name="trim_drag_hint">Drag handles or tap times</string>
     <string name="cd_trim_start_handle">Trim start handle</string>
     <string name="cd_trim_end_handle">Trim end handle</string>
+    <string name="cd_trim_start_pill">Open wheel time picker for clip start time</string>
+    <string name="cd_trim_end_pill">Open wheel time picker for clip end time</string>
+    <string name="trim_wheel_title">Purr-cise Time Wheel</string>
+    <string name="trim_wheel_video_length">Video %1$s</string>
+    <string name="trim_wheel_tab_start">Start (In)</string>
+    <string name="trim_wheel_tab_end">End (Out)</string>
+    <string name="trim_wheel_unit_hr">HR</string>
+    <string name="trim_wheel_unit_min">MIN</string>
+    <string name="trim_wheel_unit_sec">SEC</string>
+    <string name="trim_wheel_unit_ms">MS</string>
+    <string name="trim_wheel_clip_summary">%1$s clip → %2$s output</string>
+    <string name="trim_wheel_use_current_frame">Use current frame (%1$s)</string>
+    <string name="trim_wheel_quick_lengths">Quick clip length from Start</string>
+    <string name="trim_wheel_apply">Apply Trim</string>
+    <string name="trim_wheel_cancel">Cancel</string>
 
     <!-- Incoming Share & Open With -->
     <string name="share_incoming_loaded">Meow! Shared video loaded in Studio — ready to purr-fect!</string>

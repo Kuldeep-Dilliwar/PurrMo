@@ -198,11 +198,18 @@ fun formatDurationMs(ms: Long): String {
     val totalTenths = (ms.coerceAtLeast(0L) / 100L)
     val seconds = totalTenths / 10L
     val tenths = totalTenths % 10L
-    return if (seconds >= 60L) {
-        val mins = seconds / 60L
-        val remSecs = seconds % 60L
-        "%d:%02d.%d".format(mins, remSecs, tenths)
-    } else {
-        "%d.%ds".format(seconds, tenths)
+    return when {
+        seconds >= 3600L -> {
+            val hours = seconds / 3600L
+            val mins = (seconds % 3600L) / 60L
+            val remSecs = seconds % 60L
+            "%d:%02d:%02d".format(hours, mins, remSecs)
+        }
+        seconds >= 60L -> {
+            val mins = seconds / 60L
+            val remSecs = seconds % 60L
+            "%d:%02d.%d".format(mins, remSecs, tenths)
+        }
+        else -> "%d.%ds".format(seconds, tenths)
     }
 }

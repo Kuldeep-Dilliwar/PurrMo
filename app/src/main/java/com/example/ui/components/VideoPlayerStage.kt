@@ -82,6 +82,7 @@ fun VideoPlayerStage(
     posterBitmap: Bitmap? = null,
     suspendedBadgeText: String? = null,
     onRequestResumeFromSuspended: (() -> Unit)? = null,
+    onAbsolutePositionChanged: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -98,6 +99,7 @@ fun VideoPlayerStage(
     val currentTrimEnd by rememberUpdatedState(trimEndMs)
     val currentSpeed by rememberUpdatedState(playbackSpeed)
     val currentMute by rememberUpdatedState(muteAudio)
+    val latestOnAbsolutePos by rememberUpdatedState(onAbsolutePositionChanged)
 
     val playerHolder = remember { MediaPlayerHolder() }
 
@@ -195,6 +197,10 @@ fun VideoPlayerStage(
         }
         playerHolder.isStarted = false
         isPlaying = false
+        val pausedPos = runCatching { mp.currentPosition.toLong() }.getOrNull()
+        if (pausedPos != null && pausedPos >= 0L) {
+            latestOnAbsolutePos?.invoke(pausedPos)
+        }
         runCatching { mp.pause() }
     }
 
@@ -251,6 +257,7 @@ fun VideoPlayerStage(
                 if (startTarget > 0L) {
                     seekSafely(preparedPlayer, startTarget)
                 }
+                latestOnAbsolutePos?.invoke(startTarget)
                 updateLoopingFlag(preparedPlayer, dur, startTarget, currentTrimEnd)
                 applyVolumeOnly(preparedPlayer)
                 startPlaybackIfReady(preparedPlayer)
@@ -301,6 +308,7 @@ fun VideoPlayerStage(
         if (pos < trimStartMs || (trimEndMs < Long.MAX_VALUE && pos >= trimEndMs)) {
             seekSafely(mp, trimStartMs)
             currentPosMs = trimStartMs
+            latestOnAbsolutePos?.invoke(trimStartMs)
         }
     }
 
@@ -344,8 +352,10 @@ fun VideoPlayerStage(
                 if (effectiveEnd < Long.MAX_VALUE && pos >= effectiveEnd - 40L) {
                     seekSafely(mp, effectiveStart)
                     currentPosMs = effectiveStart
+                    latestOnAbsolutePos?.invoke(effectiveStart)
                 } else {
                     currentPosMs = (pos - effectiveStart).coerceAtLeast(0L)
+                    latestOnAbsolutePos?.invoke(pos.coerceAtLeast(0L))
                 }
             }
             delay(80L)

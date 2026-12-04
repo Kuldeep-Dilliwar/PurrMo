@@ -65,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,12 +94,14 @@ import com.example.engine.RenderEngineMode
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
+import com.example.engine.TrimBoundTarget
 import com.example.ui.components.HardwareInfoBottomSheet
 import com.example.ui.components.HardwareStatusPill
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.RenderProgressDialog
 import com.example.ui.components.TrimFilmstripBar
+import com.example.ui.components.TrimTimeWheelBottomSheet
 import com.example.ui.components.VideoPlayerStage
 import com.example.ui.components.formatDurationMs
 import com.example.ui.viewmodel.PreviewMode
@@ -588,6 +591,8 @@ private fun StudioEditorContent(
     val completedClip = completedState?.clip
     val isRendering = uiState.renderState is RenderState.Rendering
     var showHardwareInfoSheet by remember { mutableStateOf(false) }
+    var wheelPickerTarget by remember(video.uri) { mutableStateOf<TrimBoundTarget?>(null) }
+    var livePlayheadMs by remember(video.uri) { mutableLongStateOf(uiState.trimStartMs) }
     var userRequestedPlayDuringRender by remember(video.uri, isRendering) { mutableStateOf(false) }
 
     val previewDecoderMode = PreviewHardwarePolicy.resolveMode(
@@ -618,6 +623,20 @@ private fun StudioEditorContent(
             outputHeight = projectedOutH,
             currentMaxFps = currentMaxHwFps,
             onDismiss = { showHardwareInfoSheet = false },
+        )
+    }
+
+    val activeWheelTarget = wheelPickerTarget
+    if (activeWheelTarget != null) {
+        TrimTimeWheelBottomSheet(
+            totalDurationMs = video.durationMs,
+            initialStartMs = uiState.trimStartMs,
+            initialEndMs = uiState.trimEndMs,
+            initialTarget = activeWheelTarget,
+            currentPlayheadMs = livePlayheadMs,
+            speedFactor = uiState.speedPreset.factor,
+            onApplyTrim = onUpdateTrim,
+            onDismiss = { wheelPickerTarget = null },
         )
     }
 
@@ -780,6 +799,7 @@ private fun StudioEditorContent(
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
+                onAbsolutePositionChanged = { absPosMs -> livePlayheadMs = absPosMs },
             )
         }
 
@@ -1026,7 +1046,7 @@ private fun StudioEditorContent(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                // 1. Visual Trim Timeline
+                // 1. Visual Trim Timeline (drag handles or tap In/Out pills for cute wheel picker)
                 TrimFilmstripBar(
                     thumbnails = video.filmstripThumbnails,
                     totalDurationMs = video.durationMs,
@@ -1034,6 +1054,7 @@ private fun StudioEditorContent(
                     trimEndMs = uiState.trimEndMs,
                     projectedOutputDurationMs = uiState.projectedOutputDurationMs,
                     onTrimChanged = onUpdateTrim,
+                    onOpenTimeWheel = { target -> wheelPickerTarget = target },
                 )
 
                 // 2. Speed & FPS Boost Mode Presets
