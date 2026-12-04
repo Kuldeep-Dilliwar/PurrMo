@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,11 +83,13 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.DeviceHardwareInspector
+import com.example.engine.GpuThermalMode
 import com.example.engine.MediaExportHelper
 import com.example.engine.OutputQualityPreset
 import com.example.engine.OutputResolutionHelper
 import com.example.engine.PreviewDecoderMode
 import com.example.engine.PreviewHardwarePolicy
+import com.example.engine.RenderEngineMode
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
@@ -115,6 +118,8 @@ fun StudioScreen(
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSelectRenderEngine: (RenderEngineMode) -> Unit,
+    onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
@@ -206,6 +211,8 @@ fun StudioScreen(
                 onSelectSpeed = onSelectSpeed,
                 onSelectTargetFps = onSelectTargetFps,
                 onSelectSmoothness = onSelectSmoothness,
+                onSelectRenderEngine = onSelectRenderEngine,
+                onSelectGpuThermalMode = onSelectGpuThermalMode,
                 onSelectOutputQuality = onSelectOutputQuality,
                 onSetMuteAudio = onSetMuteAudio,
                 onSetPreviewMode = onSetPreviewMode,
@@ -563,6 +570,8 @@ private fun StudioEditorContent(
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
+    onSelectRenderEngine: (RenderEngineMode) -> Unit,
+    onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
     onSelectOutputQuality: (OutputQualityPreset) -> Unit,
     onSetMuteAudio: (Boolean) -> Unit,
     onSetPreviewMode: (PreviewMode) -> Unit,
@@ -1282,6 +1291,270 @@ private fun StudioEditorContent(
                                     .height(48.dp)
                                     .testTag("smoothness_${preset.name.lowercase()}"),
                             )
+                        }
+                    }
+                }
+
+                // 3.25 Render Engine Mode (Hybrid CPU+GPU vs Zero-Copy GPU) + Adaptive Thermal Mode
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_render_engine),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (uiState.renderEngineMode == RenderEngineMode.ZERO_COPY_GPU) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                            modifier = Modifier.testTag("render_engine_active_badge"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.renderEngineMode == RenderEngineMode.ZERO_COPY_GPU) {
+                                        PurrMoIcons.Bolt
+                                    } else {
+                                        PurrMoIcons.Memory
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = uiState.renderEngineMode.shortBadge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (uiState.renderEngineMode == RenderEngineMode.ZERO_COPY_GPU) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RenderEngineMode.entries.forEach { mode ->
+                            val selected = uiState.renderEngineMode == mode
+                            val titleRes = if (mode == RenderEngineMode.HYBRID_CPU_GPU) {
+                                R.string.engine_hybrid_title
+                            } else {
+                                R.string.engine_zerocopy_title
+                            }
+                            val hintRes = if (mode == RenderEngineMode.HYBRID_CPU_GPU) {
+                                R.string.engine_hybrid_hint
+                            } else {
+                                R.string.engine_zerocopy_hint
+                            }
+                            Surface(
+                                onClick = { onSelectRenderEngine(mode) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .testTag("render_engine_${mode.name.lowercase()}"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (mode == RenderEngineMode.ZERO_COPY_GPU) {
+                                                PurrMoIcons.Bolt
+                                            } else {
+                                                PurrMoIcons.Memory
+                                            },
+                                            contentDescription = null,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(titleRes),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = stringResource(hintRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Contextual GPU Thermal Control — smoothly revealed when Zero-Copy (GPU) is active
+                    AnimatedVisibility(
+                        visible = uiState.renderEngineMode == RenderEngineMode.ZERO_COPY_GPU,
+                        enter = fadeIn() + expandVertically(
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        ),
+                        exit = fadeOut() + shrinkVertically(
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        ),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gpu_thermal_panel"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.label_gpu_thermal_mode),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GpuThermalMode.entries.forEach { thermal ->
+                                        val selected = uiState.gpuThermalMode == thermal
+                                        val titleRes = if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                            R.string.thermal_smart_title
+                                        } else {
+                                            R.string.thermal_uncapped_title
+                                        }
+                                        val hintRes = if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                            R.string.thermal_smart_hint
+                                        } else {
+                                            R.string.thermal_uncapped_hint
+                                        }
+                                        Surface(
+                                            onClick = { onSelectGpuThermalMode(thermal) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) {
+                                                if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                                    MaterialTheme.colorScheme.tertiaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                }
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            border = BorderStroke(
+                                                width = if (selected) 1.5.dp else 1.dp,
+                                                color = if (selected) {
+                                                    if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                                        MaterialTheme.colorScheme.tertiary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    }
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                },
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 52.dp)
+                                                .testTag("gpu_thermal_${thermal.name.lowercase()}"),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                            ) {
+                                                Text(
+                                                    text = stringResource(titleRes),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (selected) {
+                                                        if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        }
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = stringResource(hintRes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) {
+                                                        if (thermal == GpuThermalMode.SMART_THERMAL) {
+                                                            MaterialTheme.colorScheme.tertiary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary
+                                                        }
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(
+                                        if (uiState.gpuThermalMode == GpuThermalMode.SMART_THERMAL) {
+                                            R.string.thermal_smart_note
+                                        } else {
+                                            R.string.thermal_uncapped_note
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

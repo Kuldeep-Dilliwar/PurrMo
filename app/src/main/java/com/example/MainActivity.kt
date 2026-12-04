@@ -521,6 +521,8 @@ private fun PurrMoAppShell(
                                 onSelectSpeed = viewModel::selectSpeedPreset,
                                 onSelectTargetFps = viewModel::selectTargetFps,
                                 onSelectSmoothness = viewModel::selectSmoothnessPreset,
+                                onSelectRenderEngine = viewModel::selectRenderEngineMode,
+                                onSelectGpuThermalMode = viewModel::selectGpuThermalMode,
                                 onSelectOutputQuality = viewModel::selectOutputQuality,
                                 onSetMuteAudio = viewModel::setMuteAudio,
                                 onSetPreviewMode = viewModel::setPreviewMode,

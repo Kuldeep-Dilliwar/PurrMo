@@ -71,6 +71,18 @@
     <string name="hw_sheet_reassurance">PurrMo always prioritizes crisp resolution, crash-free encoding, and frame-locked audio sync — even when you pick a preset higher than your phone\'s limit.</string>
     <string name="hw_sheet_got_it">Purr-fect, Got It!</string>
     <string name="label_smoothness_quality">Optical-Flow Smoothness</string>
+    <string name="label_render_engine">Render Engine</string>
+    <string name="engine_hybrid_title">Hybrid (CPU+GPU)</string>
+    <string name="engine_hybrid_hint">DIS Flow · Cooler &amp; Stable</string>
+    <string name="engine_zerocopy_title">Zero-Copy (GPU)</string>
+    <string name="engine_zerocopy_hint">100% On-GPU · Fast</string>
+    <string name="label_gpu_thermal_mode">GPU Thermal Control</string>
+    <string name="thermal_smart_title">Smart Thermal</string>
+    <string name="thermal_smart_hint">Cooler · Adaptive Pacing</string>
+    <string name="thermal_uncapped_title">Uncapped</string>
+    <string name="thermal_uncapped_hint">Max Speed · Full GPU</string>
+    <string name="thermal_smart_note">Smart Thermal gently paces GPU bursts only when your phone warms up — keeping full quality &amp; FPS.</string>
+    <string name="thermal_uncapped_note">Uncapped runs your GPU at maximum sustained speed with zero pauses — fastest render, warmer phone.</string>
     <string name="label_output_quality">Output Quality</string>
     <string name="label_audio_track">Soundtrack</string>
     <string name="audio_mute_label">Mute (Dreamy)</string>
@@ -94,7 +106,7 @@
 
     <!-- Rendering Sheet & Background Notifications -->
     <string name="render_title">Weaving Silky Frames…</string>
-    <string name="render_subtitle">100% on-GPU Zero-Copy optical flow &amp; bidirectional warp</string>
+    <string name="render_subtitle">Optical flow &amp; GLES 3.0 bidirectional pixel warping</string>
     <string name="render_background_hint">Safe to switch apps or lock your screen — PurrMo will meow when it\'s ready!</string>
     <string name="action_run_in_background">Hide &amp; Run in Background</string>
     <string name="action_cancel_render">Cancel Render</string>

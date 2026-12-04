@@ -16,9 +16,11 @@ import androidx.core.content.ContextCompat
 import com.example.data.ClipRepository
 import com.example.data.PurrMoDatabase
 import com.example.data.SlowMoClipEntity
+import com.example.engine.GpuThermalMode
 import com.example.engine.MediaExportHelper
 import com.example.engine.OutputQualityPreset
 import com.example.engine.RenderCancelledException
+import com.example.engine.RenderEngineMode
 import com.example.engine.RenderProgress
 import com.example.engine.SlowMoVideoProcessor
 import com.example.engine.SmoothnessPreset
@@ -47,6 +49,8 @@ data class RenderJobRequest(
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+    val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
+    val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 )
@@ -104,6 +108,8 @@ object RenderServiceController {
             smoothnessPreset = request.smoothnessPreset,
             outputQuality = request.outputQuality,
             targetFpsPreset = request.targetFpsPreset,
+            engineMode = request.engineMode,
+            gpuThermalMode = request.gpuThermalMode,
             muteAudio = request.muteAudio,
             previewBitmap = request.previewBitmap,
         )
@@ -390,6 +396,8 @@ object RenderServiceController {
                 smoothnessPreset = job.smoothnessPreset,
                 outputQuality = job.outputQuality,
                 targetFpsPreset = job.targetFpsPreset,
+                engineMode = job.engineMode,
+                gpuThermalMode = job.gpuThermalMode,
                 muteAudio = job.muteAudio,
                 isCancelled = cancelCurrentFlag,
                 onProgress = { progress ->
@@ -415,7 +423,7 @@ object RenderServiceController {
                 filePath = result.outputFilePath,
                 thumbnailPath = result.thumbnailPath,
                 speedFactor = job.speedPreset.factor,
-                qualityPreset = "${job.outputQuality.displayName} · ${result.fps}fps · ${job.smoothnessPreset.displayName}",
+                qualityPreset = "${job.outputQuality.displayName} · ${result.fps}fps · ${job.smoothnessPreset.displayName} · ${job.engineMode.shortBadge}",
                 originalDurationMs = result.originalTrimDurationMs,
                 outputDurationMs = result.outputDurationMs,
                 width = result.outputWidth,

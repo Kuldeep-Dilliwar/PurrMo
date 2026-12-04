@@ -8,7 +8,9 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import com.example.data.SlowMoClipEntity
+import com.example.engine.GpuThermalMode
 import com.example.engine.OutputQualityPreset
+import com.example.engine.RenderEngineMode
 import com.example.engine.RenderProgress
 import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
@@ -28,6 +30,8 @@ data class QueuedRenderJob(
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+    val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
+    val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
     val previewBitmap: Bitmap? = null,
 ) {

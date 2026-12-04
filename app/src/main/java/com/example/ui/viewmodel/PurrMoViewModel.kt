@@ -11,9 +11,11 @@ import com.example.data.ClipRepository
 import com.example.data.SlowMoClipEntity
 import com.example.engine.DeviceHardwareInspector
 import com.example.engine.DeviceHardwareProfile
+import com.example.engine.GpuThermalMode
 import com.example.engine.MediaExportHelper
 import com.example.engine.OutputQualityPreset
 import com.example.engine.OutputResolutionHelper
+import com.example.engine.RenderEngineMode
 import com.example.engine.RenderProgress
 import com.example.engine.SampleCatClipGenerator
 import com.example.engine.SmoothnessPreset
@@ -64,6 +66,8 @@ data class StudioUiState(
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
     val smoothnessPreset: SmoothnessPreset = SmoothnessPreset.BALANCED,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
+    val renderEngineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
+    val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.ORIGINAL,
     val renderState: RenderState = RenderState.Idle,
@@ -109,6 +113,8 @@ class PurrMoViewModel(
 
     private val _uiState = MutableStateFlow(
         StudioUiState(
+            renderEngineMode = RenderEngineMode.fromStorageKey(prefs.getString(KEY_RENDER_ENGINE_MODE, null)),
+            gpuThermalMode = GpuThermalMode.fromStorageKey(prefs.getString(KEY_GPU_THERMAL_MODE, null)),
             darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME, false),
         ),
     )
@@ -318,6 +324,18 @@ class PurrMoViewModel(
         _uiState.update { it.copy(outputQuality = preset) }
     }
 
+    fun selectRenderEngineMode(mode: RenderEngineMode) {
+        RenderServiceController.resetIfNotRendering()
+        prefs.edit().putString(KEY_RENDER_ENGINE_MODE, mode.name).apply()
+        _uiState.update { it.copy(renderEngineMode = mode) }
+    }
+
+    fun selectGpuThermalMode(mode: GpuThermalMode) {
+        RenderServiceController.resetIfNotRendering()
+        prefs.edit().putString(KEY_GPU_THERMAL_MODE, mode.name).apply()
+        _uiState.update { it.copy(gpuThermalMode = mode) }
+    }
+
     fun setMuteAudio(muted: Boolean) {
         _uiState.update { it.copy(muteAudio = muted) }
     }
@@ -354,6 +372,8 @@ class PurrMoViewModel(
                 smoothnessPreset = state.smoothnessPreset,
                 outputQuality = state.outputQuality,
                 targetFpsPreset = state.targetFpsPreset,
+                engineMode = state.renderEngineMode,
+                gpuThermalMode = state.gpuThermalMode,
                 muteAudio = state.muteAudio || !source.hasAudio,
                 previewBitmap = source.filmstripThumbnails.firstOrNull(),
             ),
@@ -506,6 +526,8 @@ class PurrMoViewModel(
     companion object {
         private const val PREFS_NAME = "purrmo_prefs"
         private const val KEY_DARK_THEME = "dark_theme_enabled"
+        private const val KEY_RENDER_ENGINE_MODE = "render_engine_mode"
+        private const val KEY_GPU_THERMAL_MODE = "gpu_thermal_mode"
 
         fun provideFactory(
             application: Application,

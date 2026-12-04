@@ -488,7 +488,7 @@ private fun QueuedJobRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${job.speedPreset.label} · ${job.targetFpsPreset.displayName} · ${job.outputQuality.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
+                        text = "${job.speedPreset.label} · ${job.targetFpsPreset.displayName} · ${job.engineMode.shortBadge} · ${job.outputQuality.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

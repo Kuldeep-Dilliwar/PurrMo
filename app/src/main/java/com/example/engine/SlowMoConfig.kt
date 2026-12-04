@@ -142,6 +142,56 @@ enum class OutputQualityPreset(
 }
 
 /**
+ * User-selectable optical-flow & rendering engine mode.
+ * - [HYBRID_CPU_GPU]: Multi-core DIS patch optical flow + GLES 3.0 GPU warp (cooler & super stable).
+ * - [ZERO_COPY_GPU]: 100% on-GPU SurfaceTexture OES Lucas-Kanade optical flow & warp (fastest pure GPU).
+ */
+enum class RenderEngineMode(
+    val displayName: String,
+    val shortHint: String,
+    val shortBadge: String,
+) {
+    HYBRID_CPU_GPU(
+        displayName = "Hybrid (CPU+GPU)",
+        shortHint = "DIS Flow · Cooler",
+        shortBadge = "Hybrid",
+    ),
+    ZERO_COPY_GPU(
+        displayName = "Zero-Copy (GPU)",
+        shortHint = "100% GPU · Fast",
+        shortBadge = "Zero-Copy",
+    );
+
+    companion object {
+        fun fromStorageKey(key: String?): RenderEngineMode =
+            entries.firstOrNull { it.name == key } ?: HYBRID_CPU_GPU
+    }
+}
+
+/**
+ * Thermal pacing profile for [RenderEngineMode.ZERO_COPY_GPU].
+ * Never reduces video resolution or FPS — only paces GPU shader bursts when the phone warms up.
+ */
+enum class GpuThermalMode(
+    val displayName: String,
+    val shortHint: String,
+) {
+    SMART_THERMAL(
+        displayName = "Smart Thermal",
+        shortHint = "Cooler · Adaptive",
+    ),
+    UNCAPPED(
+        displayName = "Uncapped",
+        shortHint = "Max Speed · Full GPU",
+    );
+
+    companion object {
+        fun fromStorageKey(key: String?): GpuThermalMode =
+            entries.firstOrNull { it.name == key } ?: SMART_THERMAL
+    }
+}
+
+/**
  * Pure resolution and bitrate calculator shared by both the Studio live preview badge and
  * [SlowMoVideoProcessor] encoder configuration.
  */

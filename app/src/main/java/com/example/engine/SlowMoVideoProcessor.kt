@@ -52,6 +52,8 @@ object SlowMoVideoProcessor {
         smoothnessPreset: SmoothnessPreset,
         outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
         targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+        engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
+        gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
         muteAudio: Boolean,
         isCancelled: AtomicBoolean,
         onProgress: (RenderProgress) -> Unit,
@@ -174,32 +176,37 @@ object SlowMoVideoProcessor {
                         runCatching { inFormat.setInteger(MediaFormat.KEY_PRIORITY, 1) }
                     }
 
-                    // Primary path: 100% Pure GPU Zero-Copy (MediaCodec Surface → OES → GPU Flow & Warp → Encoder Surface)
-                    val zeroCopyInitialized = runCatching {
-                        val engine = ZeroCopyGpuEngine(
-                            encoderSurface = encoderInputSurface,
-                            targetWidth = targetWidth,
-                            targetHeight = targetHeight,
-                            containerRotationDegrees = rotation,
-                            useBt709 = useBt709,
-                            smoothnessPreset = smoothnessPreset,
-                        )
-                        zeroCopyEngine = engine
-                        decoder = MediaCodec.createDecoderByType(mime).apply {
-                            configure(inFormat, engine.decodeSurface, null, 0)
-                            start()
-                        }
-                        true
-                    }.onFailure { err ->
-                        Log.w(TAG, "Zero-Copy GPU init unavailable on this device/clip; falling back to YUV420 + GLES warp", err)
-                        runCatching { decoder?.stop() }
-                        runCatching { decoder?.release() }
-                        decoder = null
-                        runCatching { zeroCopyEngine?.release() }
-                        zeroCopyEngine = null
-                    }.getOrDefault(false)
+                    // Zero-Copy GPU mode: MediaCodec Surface → OES → On-GPU LK Flow & Warp → Encoder Surface
+                    // (automatically falls back to Hybrid CPU+GPU if a device/clip rejects Surface decoding)
+                    val zeroCopyInitialized = if (engineMode == RenderEngineMode.ZERO_COPY_GPU) {
+                        runCatching {
+                            val engine = ZeroCopyGpuEngine(
+                                encoderSurface = encoderInputSurface,
+                                targetWidth = targetWidth,
+                                targetHeight = targetHeight,
+                                containerRotationDegrees = rotation,
+                                useBt709 = useBt709,
+                                smoothnessPreset = smoothnessPreset,
+                            )
+                            zeroCopyEngine = engine
+                            decoder = MediaCodec.createDecoderByType(mime).apply {
+                                configure(inFormat, engine.decodeSurface, null, 0)
+                                start()
+                            }
+                            true
+                        }.onFailure { err ->
+                            Log.w(TAG, "Zero-Copy GPU init unavailable on this device/clip; falling back to Hybrid CPU+GPU", err)
+                            runCatching { decoder?.stop() }
+                            runCatching { decoder?.release() }
+                            decoder = null
+                            runCatching { zeroCopyEngine?.release() }
+                            zeroCopyEngine = null
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
 
-                    // Automatic safe fallback: ByteBuffer planar YUV420 + multi-core DenseOpticalFlow + EglWarpingRenderer
+                    // Hybrid (CPU+GPU) mode (or automatic safe fallback): Planar YUV420 + multi-core DIS flow + GLES 3.0 warp
                     if (!zeroCopyInitialized) {
                         inFormat.setInteger(
                             MediaFormat.KEY_COLOR_FORMAT,
@@ -347,10 +354,15 @@ object SlowMoVideoProcessor {
                     } else {
                         speedPreset.label
                     }
-                    val engineWarmupLabel = if (zeroCopyEngine != null) {
-                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps Zero-Copy GPU…"
+                    val thermalMonitor = if (zeroCopyEngine != null) {
+                        ZeroCopyThermalMonitor(context = context, mode = gpuThermalMode)
                     } else {
-                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps GLES 3.0 engine…"
+                        null
+                    }
+                    val engineWarmupLabel = if (zeroCopyEngine != null) {
+                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps Zero-Copy GPU (${gpuThermalMode.displayName})…"
+                    } else {
+                        "Warming up ${targetWidth}×${targetHeight} · ${outputFps}fps Hybrid (CPU+GPU)…"
                     }
 
                     onProgress(
@@ -439,6 +451,11 @@ object SlowMoVideoProcessor {
                                         sourceFramesProcessed++
                                     }
 
+                                    val isActivelyCooling = thermalMonitor?.paceAfterSourceFrame(
+                                        sourceFrameIndex = sourceFramesProcessed,
+                                        isCancelled = isCancelled,
+                                    ) == true
+
                                     val elapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
                                     val liveFps = (outputFrameCount * 1000f) / elapsedMs.toFloat()
                                     val tracked = progressTracker.onVideoFrame(
@@ -447,13 +464,18 @@ object SlowMoVideoProcessor {
                                         estimatedSourceFrames = estimatedSourceFrames,
                                         elapsedMs = elapsedMs,
                                     )
+                                    val zcStageLabel = if (isActivelyCooling) {
+                                        "Zero-Copy GPU · Cooling gently · Frame $outputFrameCount ($modeBadge)"
+                                    } else {
+                                        "Zero-Copy GPU · ${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)"
+                                    }
                                     onProgress(
                                         RenderProgress(
                                             fraction = tracked.fraction,
                                             currentSourceFrame = sourceFramesProcessed,
                                             estimatedSourceFrames = estimatedSourceFrames,
                                             generatedOutputFrames = outputFrameCount,
-                                            stageLabel = "Zero-Copy GPU · ${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
+                                            stageLabel = zcStageLabel,
                                             currentFps = liveFps,
                                             elapsedMs = elapsedMs,
                                             estimatedRemainingMs = tracked.estimatedRemainingMs,
@@ -550,7 +572,7 @@ object SlowMoVideoProcessor {
                                                 currentSourceFrame = sourceFramesProcessed,
                                                 estimatedSourceFrames = estimatedSourceFrames,
                                                 generatedOutputFrames = outputFrameCount,
-                                                stageLabel = "${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
+                                                stageLabel = "Hybrid (CPU+GPU) · ${targetWidth}×${targetHeight} · Frame $outputFrameCount ($modeBadge)",
                                                 currentFps = liveFps,
                                                 elapsedMs = elapsedMs,
                                                 estimatedRemainingMs = tracked.estimatedRemainingMs,
