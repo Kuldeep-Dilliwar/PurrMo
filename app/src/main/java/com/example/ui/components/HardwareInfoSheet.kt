@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -180,15 +181,16 @@ fun HardwareInfoBottomSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("hardware_info_sheet"),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             // 1. Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -378,18 +380,30 @@ fun HardwareInfoBottomSheet(
                 }
             }
 
-            FilledTonalButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(50),
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+            )
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("hardware_sheet_close_button"),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.hw_sheet_got_it),
-                    style = MaterialTheme.typography.labelLarge,
-                )
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("hardware_sheet_close_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.hw_sheet_got_it),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
