@@ -62,6 +62,7 @@ data class StudioUiState(
     val isGeneratingSample: Boolean = false,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
+    val trimCommitVersion: Long = 0L,
     val speedPreset: SpeedPreset = SpeedPreset.QUARTER,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
     val smoothnessPreset: SmoothnessPreset = SmoothnessPreset.BALANCED,
@@ -206,6 +207,7 @@ class PurrMoViewModel(
                         isLoadingVideo = false,
                         trimStartMs = 0L,
                         trimEndMs = metadata.durationMs,
+                        trimCommitVersion = 0L,
                         muteAudio = !metadata.hasAudio,
                         preserveSubtitles = metadata.hasSubtitles,
                         previewMode = PreviewMode.ORIGINAL,
@@ -244,6 +246,7 @@ class PurrMoViewModel(
                         isGeneratingSample = false,
                         trimStartMs = 0L,
                         trimEndMs = metadata.durationMs,
+                        trimCommitVersion = 0L,
                         muteAudio = true,
                         preserveSubtitles = false,
                         previewMode = PreviewMode.ORIGINAL,
@@ -260,16 +263,19 @@ class PurrMoViewModel(
         }
     }
 
-    fun updateTrimRange(startMs: Long, endMs: Long) {
+    fun updateTrimRange(startMs: Long, endMs: Long, isCommitted: Boolean = true) {
         val video = _uiState.value.sourceVideo ?: return
         val minSpan = 500L.coerceAtMost(video.durationMs)
         val clampedStart = startMs.coerceIn(0L, (video.durationMs - minSpan).coerceAtLeast(0L))
         val clampedEnd = endMs.coerceIn(clampedStart + minSpan, video.durationMs)
-        RenderServiceController.resetIfNotRendering()
+        if (isCommitted) {
+            RenderServiceController.resetIfNotRendering()
+        }
         _uiState.update {
             it.copy(
                 trimStartMs = clampedStart,
                 trimEndMs = clampedEnd,
+                trimCommitVersion = if (isCommitted) it.trimCommitVersion + 1L else it.trimCommitVersion,
                 previewMode = PreviewMode.ORIGINAL,
             )
         }
@@ -358,6 +364,7 @@ class PurrMoViewModel(
                 sourceVideo = null,
                 trimStartMs = 0L,
                 trimEndMs = 0L,
+                trimCommitVersion = 0L,
                 previewMode = PreviewMode.ORIGINAL,
             )
         }

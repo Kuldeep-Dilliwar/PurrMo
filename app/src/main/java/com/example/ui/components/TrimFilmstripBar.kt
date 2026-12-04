@@ -70,6 +70,8 @@ fun TrimFilmstripBar(
     trimEndMs: Long,
     projectedOutputDurationMs: Long,
     onTrimChanged: (Long, Long) -> Unit,
+    onScrubbingChanged: ((Long?) -> Unit)? = null,
+    onTrimCommitted: ((Long, Long) -> Unit)? = null,
     onOpenTimeWheel: ((TrimBoundTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -85,6 +87,8 @@ fun TrimFilmstripBar(
     val currentStartMs by rememberUpdatedState(trimStartMs)
     val currentEndMs by rememberUpdatedState(trimEndMs)
     val currentOnTrimChanged by rememberUpdatedState(onTrimChanged)
+    val currentOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
+    val currentOnTrimCommitted by rememberUpdatedState(onTrimCommitted)
 
     var draggingStart by remember { mutableStateOf(false) }
     var draggingEnd by remember { mutableStateOf(false) }
@@ -216,22 +220,35 @@ fun TrimFilmstripBar(
                     .semantics { contentDescription = startHandleDesc }
                     .pointerInput(safeTotalMs, trackUsablePx) {
                         var dragStartMs = 0L
+                        var lastStartMs = 0L
                         var cumulativePx = 0f
                         detectHorizontalDragGestures(
                             onDragStart = {
                                 draggingStart = true
                                 dragStartMs = currentStartMs
+                                lastStartMs = currentStartMs
                                 cumulativePx = 0f
+                                currentOnScrubbingChanged?.invoke(currentStartMs)
                             },
-                            onDragEnd = { draggingStart = false },
-                            onDragCancel = { draggingStart = false },
+                            onDragEnd = {
+                                draggingStart = false
+                                currentOnScrubbingChanged?.invoke(null)
+                                currentOnTrimCommitted?.invoke(lastStartMs, currentEndMs)
+                            },
+                            onDragCancel = {
+                                draggingStart = false
+                                currentOnScrubbingChanged?.invoke(null)
+                                currentOnTrimCommitted?.invoke(lastStartMs, currentEndMs)
+                            },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 cumulativePx += dragAmount
                                 val deltaMs = ((cumulativePx / trackUsablePx) * safeTotalMs).roundToLong()
                                 val maxAllowedStart = (currentEndMs - minSpanMs).coerceAtLeast(0L)
                                 val nextStart = (dragStartMs + deltaMs).coerceIn(0L, maxAllowedStart)
+                                lastStartMs = nextStart
                                 currentOnTrimChanged(nextStart, currentEndMs)
+                                currentOnScrubbingChanged?.invoke(nextStart)
                             },
                         )
                     }
@@ -259,22 +276,35 @@ fun TrimFilmstripBar(
                     .semantics { contentDescription = endHandleDesc }
                     .pointerInput(safeTotalMs, trackUsablePx) {
                         var dragEndMs = safeTotalMs
+                        var lastEndMs = safeTotalMs
                         var cumulativePx = 0f
                         detectHorizontalDragGestures(
                             onDragStart = {
                                 draggingEnd = true
                                 dragEndMs = currentEndMs
+                                lastEndMs = currentEndMs
                                 cumulativePx = 0f
+                                currentOnScrubbingChanged?.invoke(currentEndMs)
                             },
-                            onDragEnd = { draggingEnd = false },
-                            onDragCancel = { draggingEnd = false },
+                            onDragEnd = {
+                                draggingEnd = false
+                                currentOnScrubbingChanged?.invoke(null)
+                                currentOnTrimCommitted?.invoke(currentStartMs, lastEndMs)
+                            },
+                            onDragCancel = {
+                                draggingEnd = false
+                                currentOnScrubbingChanged?.invoke(null)
+                                currentOnTrimCommitted?.invoke(currentStartMs, lastEndMs)
+                            },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
                                 cumulativePx += dragAmount
                                 val deltaMs = ((cumulativePx / trackUsablePx) * safeTotalMs).roundToLong()
                                 val minAllowedEnd = (currentStartMs + minSpanMs).coerceAtMost(safeTotalMs)
                                 val nextEnd = (dragEndMs + deltaMs).coerceIn(minAllowedEnd, safeTotalMs)
+                                lastEndMs = nextEnd
                                 currentOnTrimChanged(currentStartMs, nextEnd)
+                                currentOnScrubbingChanged?.invoke(nextEnd)
                             },
                         )
                     }
@@ -310,7 +340,15 @@ fun TrimFilmstripBar(
 
             if (isTrimmed) {
                 Surface(
-                    onClick = { onTrimChanged(0L, safeTotalMs) },
+                    onClick = {
+                        currentOnScrubbingChanged?.invoke(null)
+                        val commit = currentOnTrimCommitted
+                        if (commit != null) {
+                            commit(0L, safeTotalMs)
+                        } else {
+                            currentOnTrimChanged(0L, safeTotalMs)
+                        }
+                    },
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier

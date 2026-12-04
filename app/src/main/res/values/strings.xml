@@ -196,6 +196,8 @@
     <string name="trim_wheel_quick_lengths">Quick clip length from Start</string>
     <string name="trim_wheel_apply">Apply Trim</string>
     <string name="trim_wheel_cancel">Cancel</string>
+    <string name="cd_wheel_start_frame">Start frame preview at %1$s. Tap to edit clip start time.</string>
+    <string name="cd_wheel_end_frame">End frame preview at %1$s. Tap to edit clip end time.</string>
 
     <!-- Incoming Share & Open With -->
     <string name="share_incoming_loaded">Meow! Shared video loaded in Studio — ready to purr-fect!</string>

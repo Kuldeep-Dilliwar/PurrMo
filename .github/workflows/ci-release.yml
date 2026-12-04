@@ -89,7 +89,7 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 13 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, Trim Time Wheel, Quality, Queue, Share, Progress, FPS/Audio Sync, Hardware, Storage Security & Licenses)
+      - name: Run all 14 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, Trim Wheel & Playback, Quality, Queue, Share, Progress, FPS/Audio Sync, Hardware, Storage Security & Licenses)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
@@ -97,6 +97,7 @@ jobs:
           --tests "com.example.RenderEngineAndThermalTest"
           --tests "com.example.MultiTrackAndSubtitleTest"
           --tests "com.example.TrimTimeWheelHelperTest"
+          --tests "com.example.TrimPlaybackControllerTest"
           --tests "com.example.OutputResolutionHelperTest"
           --tests "com.example.RenderQueueOperationsTest"
           --tests "com.example.SharedVideoIntentParserTest"

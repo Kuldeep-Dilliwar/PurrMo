@@ -117,7 +117,7 @@ fun StudioScreen(
     queuedWaitingCount: Int = 0,
     onPickVideo: (Uri) -> Unit,
     onTrySampleClip: () -> Unit,
-    onUpdateTrim: (Long, Long) -> Unit,
+    onUpdateTrim: (Long, Long, Boolean) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
@@ -571,7 +571,7 @@ private fun StudioEditorContent(
     uiState: StudioUiState,
     onChangeVideo: () -> Unit,
     onBackToHome: () -> Unit,
-    onUpdateTrim: (Long, Long) -> Unit,
+    onUpdateTrim: (Long, Long, Boolean) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
@@ -593,6 +593,7 @@ private fun StudioEditorContent(
     var showHardwareInfoSheet by remember { mutableStateOf(false) }
     var wheelPickerTarget by remember(video.uri) { mutableStateOf<TrimBoundTarget?>(null) }
     var livePlayheadMs by remember(video.uri) { mutableLongStateOf(uiState.trimStartMs) }
+    var scrubPreviewMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var userRequestedPlayDuringRender by remember(video.uri, isRendering) { mutableStateOf(false) }
 
     val previewDecoderMode = PreviewHardwarePolicy.resolveMode(
@@ -629,13 +630,17 @@ private fun StudioEditorContent(
     val activeWheelTarget = wheelPickerTarget
     if (activeWheelTarget != null) {
         TrimTimeWheelBottomSheet(
+            videoUri = video.uri,
             totalDurationMs = video.durationMs,
             initialStartMs = uiState.trimStartMs,
             initialEndMs = uiState.trimEndMs,
             initialTarget = activeWheelTarget,
             currentPlayheadMs = livePlayheadMs,
             speedFactor = uiState.speedPreset.factor,
-            onApplyTrim = onUpdateTrim,
+            onApplyTrim = { startMs, endMs ->
+                scrubPreviewMs = null
+                onUpdateTrim(startMs, endMs, true)
+            },
             onDismiss = { wheelPickerTarget = null },
         )
     }
@@ -793,6 +798,8 @@ private fun StudioEditorContent(
                 resolutionLabel = "${video.displayWidth}×${video.displayHeight} · ${video.fps}fps",
                 trimStartMs = uiState.trimStartMs,
                 trimEndMs = uiState.trimEndMs,
+                trimCommitVersion = uiState.trimCommitVersion,
+                scrubPreviewMs = scrubPreviewMs,
                 playbackSpeed = uiState.speedPreset.factor,
                 muteAudio = uiState.muteAudio,
                 suspendHardwareDecoder = suspendPreviewDecoder,
@@ -1053,7 +1060,9 @@ private fun StudioEditorContent(
                     trimStartMs = uiState.trimStartMs,
                     trimEndMs = uiState.trimEndMs,
                     projectedOutputDurationMs = uiState.projectedOutputDurationMs,
-                    onTrimChanged = onUpdateTrim,
+                    onTrimChanged = { startMs, endMs -> onUpdateTrim(startMs, endMs, false) },
+                    onScrubbingChanged = { scrubPos -> scrubPreviewMs = scrubPos },
+                    onTrimCommitted = { startMs, endMs -> onUpdateTrim(startMs, endMs, true) },
                     onOpenTimeWheel = { target -> wheelPickerTarget = target },
                 )
 

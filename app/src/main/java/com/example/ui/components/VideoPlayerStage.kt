@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
@@ -61,13 +62,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.engine.TrimPlaybackController
 import kotlinx.coroutines.delay
 
 /**
- * Zero-dependency native [MediaPlayer] + [TextureView] video stage supporting trimmed loop bounds,
- * live slow-motion speed preview, dynamic aspect-ratio fitting, instant tap-to-play/pause, and
- * lifecycle-aware auto-pause on screen-off so hardware video decoders are freed immediately for
- * background slow-motion rendering.
+ * Zero-dependency native [MediaPlayer] + [TextureView] video stage supporting seek-gated trimmed
+ * loop bounds, live handle scrubbing, live slow-motion speed preview, dynamic aspect-ratio
+ * fitting, instant tap-to-play/pause, and lifecycle-aware auto-pause on screen-off so hardware
+ * video decoders are freed immediately for background slow-motion rendering.
  */
 @Composable
 fun VideoPlayerStage(
@@ -76,6 +78,8 @@ fun VideoPlayerStage(
     resolutionLabel: String,
     trimStartMs: Long = 0L,
     trimEndMs: Long = Long.MAX_VALUE,
+    trimCommitVersion: Long = 0L,
+    scrubPreviewMs: Long? = null,
     playbackSpeed: Float = 1.0f,
     muteAudio: Boolean = false,
     suspendHardwareDecoder: Boolean = false,
@@ -91,17 +95,19 @@ fun VideoPlayerStage(
     var isPlaying by remember { mutableStateOf(false) }
     var isPrepared by remember(videoUri) { mutableStateOf(false) }
     var resumeAfterForeground by remember { mutableStateOf(false) }
-    var currentPosMs by remember(videoUri) { mutableLongStateOf(trimStartMs) }
+    var absolutePosMs by remember(videoUri) { mutableLongStateOf(trimStartMs.coerceAtLeast(0L)) }
     var totalDurationMs by remember(videoUri) { mutableLongStateOf(0L) }
     var videoAspectRatio by remember(videoUri) { mutableFloatStateOf(4f / 3f) }
 
     val currentTrimStart by rememberUpdatedState(trimStartMs)
     val currentTrimEnd by rememberUpdatedState(trimEndMs)
+    val currentScrubPreviewMs by rememberUpdatedState(scrubPreviewMs)
     val currentSpeed by rememberUpdatedState(playbackSpeed)
     val currentMute by rememberUpdatedState(muteAudio)
     val latestOnAbsolutePos by rememberUpdatedState(onAbsolutePositionChanged)
 
     val playerHolder = remember { MediaPlayerHolder() }
+    val seekGate = remember(videoUri) { TrimPlaybackController.SeekGate() }
 
     fun applyVolumeOnly(mp: MediaPlayer) {
         if (!playerHolder.isPrepared || playerHolder.isReleased) return
@@ -212,9 +218,33 @@ fun VideoPlayerStage(
         val mp = playerHolder.player ?: return
         if (!playerHolder.isPrepared || playerHolder.isReleased) return
         if (playerHolder.isStarted) {
+            seekGate.cancelPendingResume()
             pausePlayback(mp)
         } else {
-            startPlaybackIfReady(mp)
+            val effectiveStart = currentTrimStart.coerceAtLeast(0L)
+            val effectiveEnd = currentTrimEnd
+            val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(absolutePosMs)
+            val outsideWindow = pos < effectiveStart ||
+                TrimPlaybackController.shouldLoopToStart(
+                    absolutePosMs = pos,
+                    trimStartMs = effectiveStart,
+                    trimEndMs = effectiveEnd,
+                    isSeekInFlight = false,
+                )
+            if (outsideWindow) {
+                val now = SystemClock.elapsedRealtime()
+                seekGate.requestSeek(
+                    targetMs = effectiveStart,
+                    nowMs = now,
+                    resumeOnComplete = true,
+                    forceImmediate = true,
+                )
+                absolutePosMs = effectiveStart
+                latestOnAbsolutePos?.invoke(effectiveStart)
+                seekSafely(mp, effectiveStart)
+            } else {
+                startPlaybackIfReady(mp)
+            }
         }
     }
 
@@ -224,10 +254,12 @@ fun VideoPlayerStage(
         if (suspendHardwareDecoder) {
             isPrepared = false
             isPlaying = false
+            seekGate.reset()
             return@DisposableEffect onDispose { }
         }
         isPrepared = false
         isPlaying = false
+        seekGate.reset()
         val mp = MediaPlayer()
         playerHolder.attachPlayer(mp)
 
@@ -245,36 +277,78 @@ fun VideoPlayerStage(
                     }
                 }
             }
+            mp.setOnSeekCompleteListener { seekPlayer ->
+                if (playerHolder.player !== seekPlayer || !playerHolder.isPrepared || playerHolder.isReleased) {
+                    return@setOnSeekCompleteListener
+                }
+                val now = SystemClock.elapsedRealtime()
+                val (nextQueuedMs, shouldResume) = seekGate.onSeekComplete(now)
+                if (nextQueuedMs != null) {
+                    seekSafely(seekPlayer, nextQueuedMs)
+                    absolutePosMs = nextQueuedMs
+                    latestOnAbsolutePos?.invoke(nextQueuedMs)
+                } else if (shouldResume && currentScrubPreviewMs == null) {
+                    updateLoopingFlag(seekPlayer, totalDurationMs, currentTrimStart, currentTrimEnd)
+                    startPlaybackIfReady(seekPlayer)
+                }
+            }
             mp.setOnPreparedListener { preparedPlayer ->
                 if (playerHolder.player !== preparedPlayer || playerHolder.isReleased) return@setOnPreparedListener
                 playerHolder.isPrepared = true
                 playerHolder.isStarted = false
                 playerHolder.appliedSpeed = 1.0f
+                seekGate.reset()
                 isPrepared = true
                 val dur = runCatching { preparedPlayer.duration.toLong() }.getOrDefault(0L)
                 if (dur > 0L) totalDurationMs = dur
                 val startTarget = currentTrimStart.coerceAtLeast(0L)
-                if (startTarget > 0L) {
-                    seekSafely(preparedPlayer, startTarget)
-                }
-                latestOnAbsolutePos?.invoke(startTarget)
                 updateLoopingFlag(preparedPlayer, dur, startTarget, currentTrimEnd)
                 applyVolumeOnly(preparedPlayer)
-                startPlaybackIfReady(preparedPlayer)
+                absolutePosMs = startTarget
+                latestOnAbsolutePos?.invoke(startTarget)
+                if (currentScrubPreviewMs != null) {
+                    val scrubTarget = currentScrubPreviewMs!!.coerceAtLeast(0L)
+                    seekGate.requestSeek(
+                        targetMs = scrubTarget,
+                        nowMs = SystemClock.elapsedRealtime(),
+                        resumeOnComplete = false,
+                        forceImmediate = true,
+                    )
+                    seekSafely(preparedPlayer, scrubTarget)
+                } else if (startTarget > 0L) {
+                    seekGate.requestSeek(
+                        targetMs = startTarget,
+                        nowMs = SystemClock.elapsedRealtime(),
+                        resumeOnComplete = true,
+                        forceImmediate = true,
+                    )
+                    seekSafely(preparedPlayer, startTarget)
+                } else {
+                    startPlaybackIfReady(preparedPlayer)
+                }
             }
             mp.setOnCompletionListener { completedPlayer ->
                 if (playerHolder.player !== completedPlayer || !playerHolder.isPrepared || playerHolder.isReleased) {
                     return@setOnCompletionListener
                 }
                 playerHolder.isStarted = false
-                seekSafely(completedPlayer, currentTrimStart)
-                startPlaybackIfReady(completedPlayer)
+                val startTarget = currentTrimStart.coerceAtLeast(0L)
+                seekGate.requestSeek(
+                    targetMs = startTarget,
+                    nowMs = SystemClock.elapsedRealtime(),
+                    resumeOnComplete = currentScrubPreviewMs == null,
+                    forceImmediate = true,
+                )
+                absolutePosMs = startTarget
+                latestOnAbsolutePos?.invoke(startTarget)
+                seekSafely(completedPlayer, startTarget)
             }
             mp.setOnErrorListener { errorPlayer, _, _ ->
                 if (playerHolder.player === errorPlayer) {
                     playerHolder.isPrepared = false
                     playerHolder.isStarted = false
                     playerHolder.pendingAutoStart = false
+                    seekGate.reset()
                     isPrepared = false
                     isPlaying = false
                 }
@@ -286,6 +360,7 @@ fun VideoPlayerStage(
         onDispose {
             isPrepared = false
             isPlaying = false
+            seekGate.reset()
             playerHolder.detachAndReleasePlayer(mp)
         }
     }
@@ -299,17 +374,59 @@ fun VideoPlayerStage(
         }
     }
 
-    // React to trim range updates cleanly
+    // Keep native isLooping flag aligned whenever trim bounds change
     LaunchedEffect(trimStartMs, trimEndMs, isPrepared) {
         val mp = playerHolder.player ?: return@LaunchedEffect
-        if (!isPrepared || !playerHolder.isPrepared || playerHolder.isReleased) return@LaunchedEffect
-        updateLoopingFlag(mp, totalDurationMs, trimStartMs, trimEndMs)
-        val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
-        if (pos < trimStartMs || (trimEndMs < Long.MAX_VALUE && pos >= trimEndMs)) {
-            seekSafely(mp, trimStartMs)
-            currentPosMs = trimStartMs
-            latestOnAbsolutePos?.invoke(trimStartMs)
+        if (isPrepared && playerHolder.isPrepared && !playerHolder.isReleased) {
+            updateLoopingFlag(mp, totalDurationMs, trimStartMs, trimEndMs)
         }
+    }
+
+    // Live frame scrubbing while dragging filmstrip handles (coalesced single-in-flight seeks)
+    LaunchedEffect(scrubPreviewMs, isPrepared) {
+        val targetMs = scrubPreviewMs ?: return@LaunchedEffect
+        val mp = playerHolder.player ?: return@LaunchedEffect
+        if (!isPrepared || !playerHolder.isPrepared || playerHolder.isReleased) return@LaunchedEffect
+        seekGate.cancelPendingResume()
+        if (playerHolder.isStarted) {
+            pausePlayback(mp)
+        }
+        val clampedTarget = targetMs.coerceAtLeast(0L)
+        absolutePosMs = clampedTarget
+        latestOnAbsolutePos?.invoke(clampedTarget)
+        val toSeek = seekGate.requestSeek(
+            targetMs = clampedTarget,
+            nowMs = SystemClock.elapsedRealtime(),
+            resumeOnComplete = false,
+            forceImmediate = false,
+        )
+        if (toSeek != null) {
+            seekSafely(mp, toSeek)
+        }
+    }
+
+    // Committed trim (handle release, Full Clip reset, or wheel Apply Trim):
+    // Always jump straight to the new Start and resume looping strictly inside [trimStartMs, trimEndMs]
+    LaunchedEffect(trimCommitVersion, isPrepared) {
+        if (trimCommitVersion <= 0L) return@LaunchedEffect
+        val mp = playerHolder.player ?: return@LaunchedEffect
+        if (!isPrepared || !playerHolder.isPrepared || playerHolder.isReleased) return@LaunchedEffect
+        if (currentScrubPreviewMs != null) return@LaunchedEffect
+
+        val startTarget = currentTrimStart.coerceAtLeast(0L)
+        updateLoopingFlag(mp, totalDurationMs, startTarget, currentTrimEnd)
+        if (playerHolder.isStarted) {
+            pausePlayback(mp)
+        }
+        seekGate.requestSeek(
+            targetMs = startTarget,
+            nowMs = SystemClock.elapsedRealtime(),
+            resumeOnComplete = true,
+            forceImmediate = true,
+        )
+        absolutePosMs = startTarget
+        latestOnAbsolutePos?.invoke(startTarget)
+        seekSafely(mp, startTarget)
     }
 
     // Lifecycle-aware auto-pause on screen-off / background so hardware decoders are freed
@@ -340,34 +457,68 @@ fun VideoPlayerStage(
         }
     }
 
-    // Live timecode polling + tight trim-end loop enforcement (never calls mp.isPlaying)
+    // Seek-gated live timecode polling + tight trim-end loop enforcement (never calls mp.isPlaying)
     LaunchedEffect(videoUri, isPrepared, suspendHardwareDecoder) {
         if (suspendHardwareDecoder) return@LaunchedEffect
         while (true) {
             val mp = playerHolder.player
-            if (mp != null && isPrepared && playerHolder.isPrepared && !playerHolder.isReleased && playerHolder.isStarted) {
-                val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(currentPosMs)
-                val effectiveEnd = currentTrimEnd
-                val effectiveStart = currentTrimStart.coerceAtLeast(0L)
-                if (effectiveEnd < Long.MAX_VALUE && pos >= effectiveEnd - 40L) {
-                    seekSafely(mp, effectiveStart)
-                    currentPosMs = effectiveStart
-                    latestOnAbsolutePos?.invoke(effectiveStart)
-                } else {
-                    currentPosMs = (pos - effectiveStart).coerceAtLeast(0L)
-                    latestOnAbsolutePos?.invoke(pos.coerceAtLeast(0L))
+            if (mp != null && isPrepared && playerHolder.isPrepared && !playerHolder.isReleased) {
+                val now = SystemClock.elapsedRealtime()
+                val seekInFlight = seekGate.isSeekInFlight(now)
+                // OEM safety net: if OnSeekComplete was dropped past SEEK_TIMEOUT_MS, resume cleanly
+                if (!seekInFlight && seekGate.pendingResumeAfterSeek && currentScrubPreviewMs == null) {
+                    val (_, shouldResume) = seekGate.onSeekComplete(now)
+                    if (shouldResume) {
+                        updateLoopingFlag(mp, totalDurationMs, currentTrimStart, currentTrimEnd)
+                        startPlaybackIfReady(mp)
+                    }
+                }
+                if (playerHolder.isStarted && currentScrubPreviewMs == null && !seekInFlight) {
+                    val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(absolutePosMs)
+                    val effectiveEnd = currentTrimEnd
+                    val effectiveStart = currentTrimStart.coerceAtLeast(0L)
+                    if (
+                        TrimPlaybackController.shouldLoopToStart(
+                            absolutePosMs = pos,
+                            trimStartMs = effectiveStart,
+                            trimEndMs = effectiveEnd,
+                            isSeekInFlight = false,
+                        )
+                    ) {
+                        seekGate.requestSeek(
+                            targetMs = effectiveStart,
+                            nowMs = now,
+                            resumeOnComplete = false,
+                            forceImmediate = true,
+                        )
+                        seekSafely(mp, effectiveStart)
+                        absolutePosMs = effectiveStart
+                        latestOnAbsolutePos?.invoke(effectiveStart)
+                    } else {
+                        val safePos = pos.coerceAtLeast(0L)
+                        absolutePosMs = safePos
+                        latestOnAbsolutePos?.invoke(safePos)
+                    }
                 }
             }
-            delay(80L)
+            delay(50L)
         }
     }
 
     val displayedTotalMs = remember(totalDurationMs, trimStartMs, trimEndMs) {
-        if (trimEndMs < Long.MAX_VALUE && trimEndMs > trimStartMs) {
-            (trimEndMs - trimStartMs).coerceAtLeast(0L)
-        } else {
-            (totalDurationMs - trimStartMs).coerceAtLeast(0L)
-        }
+        TrimPlaybackController.computeDisplayedClipDurationMs(
+            totalDurationMs = totalDurationMs,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+        )
+    }
+    val relativeDisplayPosMs = remember(absolutePosMs, trimStartMs, trimEndMs, totalDurationMs) {
+        TrimPlaybackController.computeRelativeDisplayPosMs(
+            absolutePosMs = absolutePosMs,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            totalDurationMs = totalDurationMs,
+        )
     }
 
     Box(
@@ -545,7 +696,7 @@ fun VideoPlayerStage(
             }
         } else {
             AnimatedVisibility(
-                visible = isPrepared && !isPlaying,
+                visible = isPrepared && !isPlaying && scrubPreviewMs == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.Center),
@@ -582,8 +733,13 @@ fun VideoPlayerStage(
                 color = Color(0xAA26141D),
             ) {
                 val durText = if (displayedTotalMs > 0L) formatDurationMs(displayedTotalMs) else "--"
+                val timeLabel = if (scrubPreviewMs != null) {
+                    formatDurationMs(scrubPreviewMs)
+                } else {
+                    "${formatDurationMs(relativeDisplayPosMs)} / $durText"
+                }
                 Text(
-                    text = "${formatDurationMs(currentPosMs)} / $durText",
+                    text = timeLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFFFEEF4),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -638,6 +794,7 @@ private class MediaPlayerHolder {
             isReleased = true
         }
         runCatching { target.setOnPreparedListener(null) }
+        runCatching { target.setOnSeekCompleteListener(null) }
         runCatching { target.setOnCompletionListener(null) }
         runCatching { target.setOnErrorListener(null) }
         runCatching { target.setOnVideoSizeChangedListener(null) }
