@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +26,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -64,6 +66,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.engine.TrimPlaybackController
+import com.example.ui.input.StudioShortcutResolver
 import kotlinx.coroutines.delay
 
 /**
@@ -555,18 +558,31 @@ fun VideoPlayerStage(
         )
     }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = minStageHeight, max = maxStageHeight)
-            .aspectRatio(4f / 3f, matchHeightConstraintsFirst = false)
-            .clip(RoundedCornerShape(26.dp))
-            .background(Color(0xFF1F1218))
-            .handHoverCursor()
-            .clickable { togglePlayPause() }
-            .testTag("video_player_stage"),
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth(),
     ) {
+        val stageWidthDp = maxWidth
+        val resolvedStageHeightDp = StudioShortcutResolver.resolveBoundedVideoStageHeightDp(
+            availableWidthDp = stageWidthDp.value,
+            minHeightDp = minStageHeight.value,
+            maxHeightDp = maxStageHeight.value,
+            targetAspectRatio = 4f / 3f,
+        ).dp
+        val stageAspectRatio = (stageWidthDp.value / resolvedStageHeightDp.value.coerceAtLeast(1f))
+            .coerceAtLeast(0.25f)
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(resolvedStageHeightDp)
+                .clip(RoundedCornerShape(26.dp))
+                .clipToBounds()
+                .background(Color(0xFF1F1218))
+                .handHoverCursor()
+                .clickable { togglePlayPause() }
+                .testTag("video_player_stage"),
+        ) {
         // Fit-inside TextureView OR lightweight resting poster frame while hardware decoder is released
         Box(
             contentAlignment = Alignment.Center,
@@ -634,7 +650,7 @@ fun VideoPlayerStage(
                     },
                     modifier = Modifier.aspectRatio(
                         ratio = videoAspectRatio,
-                        matchHeightConstraintsFirst = videoAspectRatio < 4f / 3f,
+                        matchHeightConstraintsFirst = videoAspectRatio < stageAspectRatio,
                     ),
                 )
             }
@@ -781,7 +797,10 @@ fun VideoPlayerStage(
                 )
             }
 
-            PurrTooltipBox(tooltipText = stringResource(R.string.tooltip_play_pause)) {
+            PurrTooltipBox(
+                tooltipText = stringResource(R.string.tooltip_play_pause),
+                modifier = Modifier.wrapContentSize(),
+            ) {
                 Surface(
                     onClick = { togglePlayPause() },
                     shape = CircleShape,
@@ -801,6 +820,7 @@ fun VideoPlayerStage(
                     }
                 }
             }
+        }
         }
     }
 }

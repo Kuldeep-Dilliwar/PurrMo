@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -43,6 +45,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +83,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.SlowMoClipEntity
+import com.example.engine.ClipBenchmarkFormatter
+import com.example.engine.ClipBenchmarkStats
 import com.example.engine.MediaExportHelper
 import com.example.engine.SpeedPreset
 import com.example.ui.components.LocalThumbnailImage
@@ -308,6 +313,17 @@ private fun GalleryClipCard(
     val dateLabel = remember(clip.createdAt) {
         SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(clip.createdAt))
     }
+    val benchmark = remember(
+        clip.averageRenderFps,
+        clip.renderElapsedMs,
+        clip.totalRenderedFrames,
+    ) {
+        ClipBenchmarkFormatter.format(
+            averageRenderFps = clip.averageRenderFps,
+            renderElapsedMs = clip.renderElapsedMs,
+            totalRenderedFrames = clip.totalRenderedFrames,
+        )
+    }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -418,7 +434,12 @@ private fun GalleryClipCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+                    .padding(
+                        start = 12.dp,
+                        end = 4.dp,
+                        top = 8.dp,
+                        bottom = if (benchmark != null) 4.dp else 10.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -433,6 +454,8 @@ private fun GalleryClipCard(
                         text = "$dateLabel · ${clip.qualityPreset}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -493,6 +516,38 @@ private fun GalleryClipCard(
                     }
                 }
             }
+
+            if (benchmark != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                        .testTag("gallery_clip_benchmark_${clip.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = PurrMoIcons.Speed,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = benchmark.compactSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -514,6 +569,18 @@ private fun ClipDetailPlayerDialog(
         runCatching { dialogFocusRequester.requestFocus() }
     }
 
+    val benchmark = remember(
+        clip.averageRenderFps,
+        clip.renderElapsedMs,
+        clip.totalRenderedFrames,
+    ) {
+        ClipBenchmarkFormatter.format(
+            averageRenderFps = clip.averageRenderFps,
+            renderElapsedMs = clip.renderElapsedMs,
+            totalRenderedFrames = clip.totalRenderedFrames,
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -522,21 +589,138 @@ private fun ClipDetailPlayerDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .safeDrawingPadding()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val isWideModal = StudioShortcutResolver.isTwoPaneStudio(
+                availableWidthDp = maxWidth.value.toInt(),
+                availableHeightDp = maxHeight.value.toInt(),
+            )
+            val isCompactHeight = StudioShortcutResolver.isCompactLandscapeHeight(maxHeight.value.toInt())
             val maxDialogHeight = maxHeight * 0.94f
-            val stageMaxHeight = (maxHeight * 0.48f).coerceIn(150.dp, 380.dp)
-            val stageMinHeight = stageMaxHeight.coerceAtMost(180.dp)
+            val modalMaxWidth = if (isWideModal) 900.dp else 560.dp
+            val stageMaxHeight = if (isWideModal) {
+                (maxDialogHeight - 124.dp).coerceIn(170.dp, 420.dp)
+            } else {
+                (maxDialogHeight * 0.42f).coerceIn(150.dp, 320.dp)
+            }
+            val stageMinHeight = stageMaxHeight.coerceAtMost(170.dp)
+
+            val clipActionsSection: @Composable () -> Unit = {
+                ClipRenderBenchmarkCard(
+                    benchmark = benchmark,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = onSaveToGallery,
+                        enabled = !clip.savedToGallery,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .handHoverCursor(enabled = !clip.savedToGallery)
+                            .testTag("detail_save_gallery_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else PurrMoIcons.SaveAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (clip.savedToGallery) R.string.action_saved_gallery else R.string.action_save_gallery,
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onShare,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .handHoverCursor()
+                            .testTag("detail_share_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_share_clip),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onRenameClick,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .handHoverCursor()
+                            .testTag("detail_rename_button"),
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_rename))
+                    }
+                    TextButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .handHoverCursor()
+                            .testTag("detail_delete_button"),
+                    ) {
+                        Icon(
+                            PurrMoIcons.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
 
             Surface(
-                shape = RoundedCornerShape(30.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 tonalElevation = 8.dp,
+                shadowElevation = 14.dp,
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = modalMaxWidth)
                     .fillMaxWidth()
                     .heightIn(max = maxDialogHeight)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { /* Absorb taps inside modal card */ },
+                    )
                     .focusRequester(dialogFocusRequester)
                     .focusTarget()
                     .onPreviewKeyEvent { keyEvent ->
@@ -584,29 +768,38 @@ private fun ClipDetailPlayerDialog(
                     }
                     .testTag("clip_detail_dialog"),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Pinned full-width modal header (never overlapped by video stage)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 20.dp,
+                                end = 10.dp,
+                                top = if (isCompactHeight) 10.dp else 14.dp,
+                                bottom = if (isCompactHeight) 8.dp else 12.dp,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = clip.title,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = if (isCompactHeight) {
+                                    MaterialTheme.typography.titleMedium
+                                } else {
+                                    MaterialTheme.typography.titleLarge
+                                },
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${formatDurationMs(clip.originalDurationMs)} → ${formatDurationMs(clip.outputDurationMs)} · ${clip.qualityPreset} Flow",
+                                text = "${formatDurationMs(clip.originalDurationMs)} → ${formatDurationMs(clip.outputDurationMs)} · ${clip.qualityPreset}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         IconButton(
@@ -622,97 +815,183 @@ private fun ClipDetailPlayerDialog(
                         }
                     }
 
-                    VideoPlayerStage(
-                        videoUri = Uri.fromFile(File(clip.filePath)),
-                        badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
-                        resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
-                        playbackSpeed = 1.0f,
-                        externalCommand = stageCommand,
-                        minStageHeight = stageMinHeight,
-                        maxStageHeight = stageMaxHeight,
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = onSaveToGallery,
-                            enabled = !clip.savedToGallery,
-                            shape = CircleShape,
+                    if (isWideModal) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .handHoverCursor(enabled = !clip.savedToGallery)
-                                .testTag("detail_save_gallery_button"),
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .padding(
+                                    horizontal = 18.dp,
+                                    vertical = if (isCompactHeight) 12.dp else 16.dp,
+                                )
+                                .testTag("clip_detail_two_pane"),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Icon(
-                                imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else PurrMoIcons.SaveAlt,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    if (clip.savedToGallery) R.string.action_saved_gallery else R.string.action_save_gallery,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.54f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                VideoPlayerStage(
+                                    videoUri = Uri.fromFile(File(clip.filePath)),
+                                    badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
+                                    resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
+                                    playbackSpeed = 1.0f,
+                                    externalCommand = stageCommand,
+                                    minStageHeight = stageMinHeight,
+                                    maxStageHeight = stageMaxHeight,
+                                )
+                                Text(
+                                    text = stringResource(R.string.clip_detail_shortcuts_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.46f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                clipActionsSection()
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onShare,
-                            shape = CircleShape,
+                    } else {
+                        Column(
                             modifier = Modifier
-                                .height(48.dp)
-                                .handHoverCursor()
-                                .testTag("detail_share_button"),
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                            VideoPlayerStage(
+                                videoUri = Uri.fromFile(File(clip.filePath)),
+                                badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
+                                resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
+                                playbackSpeed = 1.0f,
+                                externalCommand = stageCommand,
+                                minStageHeight = stageMinHeight,
+                                maxStageHeight = stageMaxHeight,
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_share_clip))
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = onRenameClick,
-                            modifier = Modifier
-                                .handHoverCursor()
-                                .testTag("detail_rename_button"),
-                        ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.action_rename))
-                        }
-                        TextButton(
-                            onClick = onDeleteClick,
-                            modifier = Modifier
-                                .handHoverCursor()
-                                .testTag("detail_delete_button"),
-                        ) {
-                            Icon(
-                                PurrMoIcons.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.action_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                            clipActionsSection()
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClipRenderBenchmarkCard(
+    benchmark: ClipBenchmarkStats?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.testTag("clip_detail_benchmark_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = PurrMoIcons.Speed,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.clip_benchmark_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            if (benchmark != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ClipBenchmarkStatTile(
+                        label = stringResource(R.string.clip_benchmark_avg_speed),
+                        value = benchmark.avgSpeedLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ClipBenchmarkStatTile(
+                        label = stringResource(R.string.clip_benchmark_total_time),
+                        value = benchmark.elapsedLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ClipBenchmarkStatTile(
+                        label = stringResource(R.string.clip_benchmark_frames),
+                        value = benchmark.framesLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.clip_benchmark_legacy_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipBenchmarkStatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

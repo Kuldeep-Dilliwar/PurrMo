@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -38,11 +40,11 @@ import com.example.ui.input.StudioShortcutResolver
 /**
  * Viewport-safe, multi-display adaptive overlay sheet for PurrMo:
  * - On compact phones (`maxWidth < 600.dp`): bottom-anchored rounded sheet with exact
- *   in-Activity `statusBarsPadding()` and `navigationBarsPadding()` so footer buttons never clip
- *   behind OEM gesture bars (Xiaomi HyperOS, Samsung One UI, Android 14–16).
+ *   in-Activity `statusBarsPadding()`, `displayCutoutPadding()`, and `navigationBarsPadding()`
+ *   so footer buttons never clip behind OEM gesture bars (Xiaomi HyperOS, Samsung One UI, Android 14–16).
  * - On tablets, ChromeOS, PCs, and Waydroid (`maxWidth >= 600.dp`): centered floating card modal
- *   with bounded width and viewport-relative height so it never stretches awkwardly edge-to-edge
- *   or pushes action buttons off short landscape windows.
+ *   inside `safeDrawingPadding()` with strictly bounded width (`widthIn` before `fillMaxWidth`)
+ *   and post-inset height cap so it never stretches edge-to-edge or clips behind system taskbars.
  * - Uses a 3-zone flex layout (optional pinned header + scrollable middle body + optional pinned
  *   footer) so primary dismiss/action buttons remain 100% visible at every resolution.
  */
@@ -61,7 +63,6 @@ fun AdaptivePurrSheet(
         modifier = Modifier.fillMaxSize(),
     ) {
         val isDesktopModal = StudioShortcutResolver.isDesktopModalWidth(maxWidth.value.toInt())
-        val maxSheetHeight = if (isDesktopModal) maxHeight * 0.88f else maxHeight * 0.90f
         val sheetShape = if (isDesktopModal) {
             RoundedCornerShape(28.dp)
         } else {
@@ -81,20 +82,26 @@ fun AdaptivePurrSheet(
                 .testTag("${sheetTestTag}_scrim"),
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .imePadding()
                 .then(
                     if (isDesktopModal) {
-                        Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+                        Modifier
+                            .safeDrawingPadding()
+                            .imePadding()
+                            .padding(horizontal = 24.dp, vertical = 16.dp)
                     } else {
                         Modifier
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
+                            .imePadding()
                     },
                 ),
             contentAlignment = if (isDesktopModal) Alignment.Center else Alignment.BottomCenter,
         ) {
+            val maxSheetHeight = if (isDesktopModal) maxHeight * 0.94f else maxHeight * 0.92f
+
             Surface(
                 shape = sheetShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -105,8 +112,15 @@ fun AdaptivePurrSheet(
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                 ),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = maxDesktopWidth)
+                    .then(
+                        if (isDesktopModal) {
+                            Modifier
+                                .widthIn(max = maxDesktopWidth)
+                                .fillMaxWidth()
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                    )
                     .heightIn(max = maxSheetHeight)
                     .pointerInput(Unit) {
                         detectTapGestures { /* Absorb taps inside sheet */ }

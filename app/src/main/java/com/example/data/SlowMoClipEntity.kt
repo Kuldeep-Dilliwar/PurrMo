@@ -18,4 +18,7 @@ data class SlowMoClipEntity(
     val fps: Int,
     val savedToGallery: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    val renderElapsedMs: Long = 0L,
+    val averageRenderFps: Float = 0f,
+    val totalRenderedFrames: Int = 0,
 )

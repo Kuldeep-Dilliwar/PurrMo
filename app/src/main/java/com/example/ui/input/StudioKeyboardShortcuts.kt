@@ -214,4 +214,23 @@ object StudioShortcutResolver {
             (safeViewport * 0.44f).toInt().coerceIn(160, 360)
         }
     }
+
+    /**
+     * Computes the exact rendered height for [com.example.ui.components.VideoPlayerStage] given
+     * its available width and min/max height bounds so wide windows never push the stage taller
+     * than [maxHeightDp] into adjacent headers or buttons.
+     */
+    fun resolveBoundedVideoStageHeightDp(
+        availableWidthDp: Float,
+        minHeightDp: Float,
+        maxHeightDp: Float,
+        targetAspectRatio: Float = 4f / 3f,
+    ): Float {
+        val safeMax = maxHeightDp.coerceAtLeast(120f)
+        val safeMin = minHeightDp.coerceIn(80f, safeMax)
+        val safeRatio = targetAspectRatio.coerceAtLeast(0.5f)
+        if (!availableWidthDp.isFinite() || availableWidthDp <= 0f) return safeMin
+        val naturalHeight = availableWidthDp / safeRatio
+        return naturalHeight.coerceIn(safeMin, safeMax)
+    }
 }

@@ -436,6 +436,9 @@ object RenderServiceController {
                 height = result.outputHeight,
                 fps = result.fps,
                 savedToGallery = false,
+                renderElapsedMs = result.renderElapsedMs,
+                averageRenderFps = result.averageRenderFps,
+                totalRenderedFrames = result.totalOutputFrames,
             )
 
             val repository = ClipRepository(

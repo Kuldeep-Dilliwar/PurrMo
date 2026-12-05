@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SlowMoClipEntity
+import com.example.engine.ClipBenchmarkFormatter
 import com.example.engine.DeviceHardwareInspector
 import com.example.engine.GpuThermalMode
 import com.example.engine.MediaExportHelper
@@ -936,13 +937,12 @@ private fun StudioEditorContent(
                                     )
                                 }
                             }
-                            if (completedState.averageRenderFps >= 0.1f) {
-                                val fpsLabel = String.format(Locale.US, "%.1f", completedState.averageRenderFps)
-                                val elapsedSecLabel = String.format(
-                                    Locale.US,
-                                    "%.1f",
-                                    (completedState.renderElapsedMs / 1000f).coerceAtLeast(0.1f),
-                                )
+                            val benchmarkStats = ClipBenchmarkFormatter.format(
+                                averageRenderFps = completedState.averageRenderFps,
+                                renderElapsedMs = completedState.renderElapsedMs,
+                                totalRenderedFrames = resultClip.totalRenderedFrames,
+                            )
+                            if (benchmarkStats != null) {
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
@@ -961,10 +961,11 @@ private fun StudioEditorContent(
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
-                                            text = "$fpsLabel fps · ${elapsedSecLabel}s",
+                                            text = benchmarkStats.compactSummary,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }

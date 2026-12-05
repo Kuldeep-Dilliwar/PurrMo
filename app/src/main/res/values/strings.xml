@@ -165,6 +165,12 @@
     <string name="dialog_delete_body">This removes the rendered clip from PurrMo on this device. Copies already saved to your system Gallery stay safe.</string>
     <string name="toast_clip_deleted">Clip deleted.</string>
     <string name="toast_clip_renamed">Clip renamed.</string>
+    <string name="clip_benchmark_title">Render Performance</string>
+    <string name="clip_benchmark_avg_speed">Avg Speed</string>
+    <string name="clip_benchmark_total_time">Render Time</string>
+    <string name="clip_benchmark_frames">Frames</string>
+    <string name="clip_benchmark_legacy_note">Rendered before benchmark stats were saved — new PurrMos automatically track speed, time, and frames.</string>
+    <string name="clip_detail_shortcuts_hint">Space play/pause · ←/→ seek · Esc close</string>
 
     <!-- Render Queue & Screen-Off Boost -->
     <string name="action_add_to_queue">Add to Queue</string>
