@@ -10,25 +10,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,36 +38,53 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.input.ShortcutGuideEntry
+import com.example.ui.input.StudioShortcutResolver
 
 /**
- * Strawberry Milk & Velvet Berry bottom sheet displaying PurrMo app details, zero-tracking
- * offline engine summary, and complete third-party font & library licenses.
+ * Strawberry Milk & Velvet Berry adaptive sheet/modal displaying PurrMo app details,
+ * zero-tracking offline engine summary, PC/Waydroid keyboard & mouse shortcuts guide,
+ * and complete third-party font & library licenses.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutLicensesSheet(
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var expandedLicense by rememberSaveable { mutableStateOf<LicenseType?>(null) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        modifier = Modifier.testTag("about_licenses_sheet"),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Column(
+    AdaptivePurrSheet(
+        onDismiss = onDismiss,
+        sheetTestTag = "about_licenses_sheet",
+        maxDesktopWidth = 620.dp,
+        footer = {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .handHoverCursor()
+                        .testTag("about_licenses_dismiss_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_sheet_done),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -130,6 +141,11 @@ fun AboutLicensesSheet(
                 }
             }
 
+            // Keyboard & Mouse Shortcuts Reference (PC / ChromeOS / Waydroid)
+            KeyboardShortcutsReferenceCard(
+                entries = StudioShortcutResolver.STUDIO_SHORTCUT_GUIDE_ENTRIES,
+            )
+
             // Section 1: Bundled Fonts (SIL OFL 1.1)
             Text(
                 text = stringResource(R.string.about_section_fonts),
@@ -175,30 +191,69 @@ fun AboutLicensesSheet(
                     )
                 }
             }
+        }
+    }
+}
 
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+@Composable
+private fun KeyboardShortcutsReferenceCard(
+    entries: List<ShortcutGuideEntry>,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("about_shortcuts_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.about_section_shortcuts),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            ) {
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("about_licenses_dismiss_button"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.about_sheet_done),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+            Text(
+                text = stringResource(R.string.about_shortcuts_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                entries.forEach { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                            ),
+                        ) {
+                            Text(
+                                text = entry.keys,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        Text(
+                            text = entry.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -288,6 +343,7 @@ private fun ExpandableLicenseTextCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .handHoverCursor()
                     .clickable(onClick = onToggle)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,

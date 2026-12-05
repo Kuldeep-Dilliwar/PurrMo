@@ -152,4 +152,92 @@ class TrimTimeWheelHelperTest {
         assertEquals("1m 20s", TrimTimeWheelHelper.formatCompactSpan(80_000L))
         assertEquals("1h 5m", TrimTimeWheelHelper.formatCompactSpan((3600 + 5 * 60) * 1000L))
     }
+
+    @Test
+    fun resolveWheelLayoutSpec_adaptsCleanlyAcrossAllSixDeviceProfiles() {
+        // 1. Foldable cover screen (300x720dp) with 4-column HR:MIN:SEC.MS
+        val foldableCover = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 300,
+            availableHeightDp = 720,
+            fontScale = 1.0f,
+            showHours = true,
+        )
+        assertFalse(foldableCover.isTwoColumn)
+        assertTrue(foldableCover.isNarrowViewport)
+        assertTrue(foldableCover.useCompactFooter)
+        assertTrue(foldableCover.digitFontSizeSp in 13..20)
+        assertTrue(foldableCover.wheelItemHeightDp >= foldableCover.digitFontSizeSp + 16)
+
+        // 2. Compact phone (360x740dp) at 1.8x accessibility font scale with 4 columns
+        val largeFontPhone = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 360,
+            availableHeightDp = 740,
+            fontScale = 1.8f,
+            showHours = true,
+        )
+        assertFalse(largeFontPhone.isTwoColumn)
+        assertTrue(largeFontPhone.useCompactFooter)
+        val renderedDigitDp = (largeFontPhone.digitFontSizeSp * 1.8f).toInt()
+        assertTrue(
+            "Row height (${largeFontPhone.wheelItemHeightDp}dp) must house scaled digits (${renderedDigitDp}dp)",
+            largeFontPhone.wheelItemHeightDp >= renderedDigitDp + 14,
+        )
+        assertTrue(largeFontPhone.frameCardHeightDp >= 104)
+
+        // 3. Standard portrait phone (412x915dp)
+        val standardPhone = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 412,
+            availableHeightDp = 915,
+            fontScale = 1.0f,
+            showHours = false,
+        )
+        assertFalse(standardPhone.isTwoColumn)
+        assertFalse(standardPhone.useCompactFooter)
+        assertEquals(26, standardPhone.digitFontSizeSp)
+        assertEquals(44, standardPhone.wheelItemHeightDp)
+        assertEquals(94, standardPhone.frameCardHeightDp)
+
+        // 4. Rotated landscape phone (800x360dp) -> side-by-side 2-column & compact heights
+        val landscapePhone = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 800,
+            availableHeightDp = 360,
+            fontScale = 1.0f,
+            showHours = false,
+        )
+        assertTrue(landscapePhone.isTwoColumn)
+        assertTrue(landscapePhone.isShortViewport)
+        assertFalse(landscapePhone.useCompactFooter)
+        assertEquals(780, landscapePhone.maxSheetWidthDp)
+        assertTrue(landscapePhone.frameCardHeightDp <= 80)
+
+        // 5. Tablet (840x1080dp) with 1h+ video
+        val tablet = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 840,
+            availableHeightDp = 1080,
+            fontScale = 1.0f,
+            showHours = true,
+        )
+        assertTrue(tablet.isTwoColumn)
+        assertFalse(tablet.isShortViewport)
+        assertEquals(780, tablet.maxSheetWidthDp)
+        assertTrue(tablet.frameCardHeightDp >= 100)
+
+        // 6. Desktop / Waydroid window (1280x720dp) + non-finite fontScale guard
+        val waydroid = TrimTimeWheelHelper.resolveWheelLayoutSpec(
+            availableWidthDp = 1280,
+            availableHeightDp = 720,
+            fontScale = Float.NaN,
+            showHours = false,
+        )
+        assertTrue(waydroid.isTwoColumn)
+        assertEquals(780, waydroid.maxSheetWidthDp)
+        assertEquals(26, waydroid.digitFontSizeSp)
+        assertEquals(waydroid.wheelItemHeightDp * 3, waydroid.wheelTotalHeightDp)
+    }
+
+    @Test
+    fun quickNudgePresets_coverSymmetricFineAndCoarseSteps() {
+        val deltas = TrimTimeWheelHelper.QUICK_NUDGE_PRESETS.map { it.deltaMs }
+        assertEquals(listOf(-1_000L, -50L, 50L, 1_000L), deltas)
+    }
 }

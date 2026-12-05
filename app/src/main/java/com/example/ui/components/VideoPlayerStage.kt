@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -87,6 +88,9 @@ fun VideoPlayerStage(
     suspendedBadgeText: String? = null,
     onRequestResumeFromSuspended: (() -> Unit)? = null,
     onAbsolutePositionChanged: ((Long) -> Unit)? = null,
+    externalCommand: VideoStageCommandEvent? = null,
+    minStageHeight: Dp = 180.dp,
+    maxStageHeight: Dp = 380.dp,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -245,6 +249,36 @@ fun VideoPlayerStage(
             } else {
                 startPlaybackIfReady(mp)
             }
+        }
+    }
+
+    fun seekRelativeBy(deltaMs: Long) {
+        if (suspendHardwareDecoder) return
+        val mp = playerHolder.player ?: return
+        if (!playerHolder.isPrepared || playerHolder.isReleased) return
+        val effectiveStart = currentTrimStart.coerceAtLeast(0L)
+        val rawEnd = if (currentTrimEnd == Long.MAX_VALUE) totalDurationMs else currentTrimEnd
+        val effectiveEnd = rawEnd.coerceAtLeast(effectiveStart)
+        val currentPos = runCatching { mp.currentPosition.toLong() }.getOrDefault(absolutePosMs)
+        val targetPos = (currentPos + deltaMs).coerceIn(effectiveStart, effectiveEnd)
+        val wasStarted = playerHolder.isStarted
+        seekGate.requestSeek(
+            targetMs = targetPos,
+            nowMs = SystemClock.elapsedRealtime(),
+            resumeOnComplete = wasStarted,
+            forceImmediate = true,
+        )
+        absolutePosMs = targetPos
+        latestOnAbsolutePos?.invoke(targetPos)
+        seekSafely(mp, targetPos)
+    }
+
+    // Handle external keyboard & mouse-wheel commands (Space/K play/pause, Left/Right step)
+    LaunchedEffect(externalCommand?.id) {
+        val cmd = externalCommand?.command ?: return@LaunchedEffect
+        when (cmd) {
+            VideoStageCommand.TogglePlayPause -> togglePlayPause()
+            is VideoStageCommand.SeekRelative -> seekRelativeBy(cmd.deltaMs)
         }
     }
 
@@ -525,10 +559,11 @@ fun VideoPlayerStage(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 240.dp, max = 380.dp)
+            .heightIn(min = minStageHeight, max = maxStageHeight)
             .aspectRatio(4f / 3f, matchHeightConstraintsFirst = false)
             .clip(RoundedCornerShape(26.dp))
             .background(Color(0xFF1F1218))
+            .handHoverCursor()
             .clickable { togglePlayPause() }
             .testTag("video_player_stage"),
     ) {
@@ -746,21 +781,24 @@ fun VideoPlayerStage(
                 )
             }
 
-            Surface(
-                onClick = { togglePlayPause() },
-                shape = CircleShape,
-                color = Color(0xCC26141D),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("player_play_pause_button"),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isPlaying) PurrMoIcons.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = Color(0xFFFFEEF4),
-                        modifier = Modifier.size(22.dp),
-                    )
+            PurrTooltipBox(tooltipText = stringResource(R.string.tooltip_play_pause)) {
+                Surface(
+                    onClick = { togglePlayPause() },
+                    shape = CircleShape,
+                    color = Color(0xCC26141D),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .handHoverCursor()
+                        .testTag("player_play_pause_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) PurrMoIcons.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.cd_play_pause),
+                            tint = Color(0xFFFFEEF4),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }

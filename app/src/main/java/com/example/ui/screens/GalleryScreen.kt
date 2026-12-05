@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,8 +24,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -46,19 +52,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +85,13 @@ import com.example.engine.SpeedPreset
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.VideoPlayerStage
+import com.example.ui.components.VideoStageCommand
+import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.handHoverCursor
+import com.example.ui.components.toShortcutKeyOrNull
+import com.example.ui.input.ShortcutKey
+import com.example.ui.input.StudioShortcutResolver
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -161,8 +181,8 @@ fun GalleryScreen(
         } else {
             Column(
                 modifier = Modifier
+                    .widthIn(max = 1200.dp)
                     .fillMaxSize()
-                    .widthIn(max = 900.dp)
                     .padding(horizontal = 18.dp),
             ) {
                 Row(
@@ -219,50 +239,58 @@ fun GalleryScreen(
 private fun GalleryEmptyState(
     onGoToStudio: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 420.dp)
-            .padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_purrmo_empty_gallery),
-            contentDescription = stringResource(R.string.cd_empty_gallery_illustration),
-            contentScale = ContentScale.Crop,
+        val illustrationHeight = (maxHeight * 0.34f).coerceIn(110.dp, 190.dp)
+        Column(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .height(190.dp)
-                .clip(RoundedCornerShape(28.dp)),
-        )
-        Spacer(modifier = Modifier.height(22.dp))
-        Text(
-            text = stringResource(R.string.gallery_empty_title),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.gallery_empty_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(22.dp))
-        Button(
-            onClick = onGoToStudio,
-            shape = CircleShape,
-            modifier = Modifier
-                .height(50.dp)
-                .testTag("empty_gallery_open_studio_button"),
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                text = stringResource(R.string.action_go_to_studio),
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 14.dp),
+            Image(
+                painter = painterResource(id = R.drawable.img_purrmo_empty_gallery),
+                contentDescription = stringResource(R.string.cd_empty_gallery_illustration),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(illustrationHeight)
+                    .clip(RoundedCornerShape(28.dp)),
             )
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = stringResource(R.string.gallery_empty_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.gallery_empty_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = onGoToStudio,
+                shape = CircleShape,
+                modifier = Modifier
+                    .height(50.dp)
+                    .handHoverCursor()
+                    .testTag("empty_gallery_open_studio_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_go_to_studio),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+            }
         }
     }
 }
@@ -287,6 +315,7 @@ private fun GalleryClipCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .handHoverCursor()
             .clickable(onClick = onPlay)
             .testTag("gallery_clip_card_${clip.id}"),
     ) {
@@ -477,133 +506,210 @@ private fun ClipDetailPlayerDialog(
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
+    var commandSeq by remember { mutableLongStateOf(0L) }
+    var stageCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
+    val dialogFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { dialogFocusRequester.requestFocus() }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         BackHandler { onDismiss() }
-        Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 8.dp,
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 560.dp)
-                .testTag("clip_detail_dialog"),
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
+            val maxDialogHeight = maxHeight * 0.94f
+            val stageMaxHeight = (maxHeight * 0.48f).coerceIn(150.dp, 380.dp)
+            val stageMinHeight = stageMaxHeight.coerceAtMost(180.dp)
+
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 8.dp,
                 modifier = Modifier
+                    .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .heightIn(max = maxDialogHeight)
+                    .focusRequester(dialogFocusRequester)
+                    .focusTarget()
+                    .onPreviewKeyEvent { keyEvent ->
+                        when (keyEvent.toShortcutKeyOrNull()) {
+                            ShortcutKey.ESCAPE -> {
+                                onDismiss()
+                                true
+                            }
+                            ShortcutKey.SPACE, ShortcutKey.K -> {
+                                commandSeq += 1L
+                                stageCommand = VideoStageCommandEvent(
+                                    id = commandSeq,
+                                    command = VideoStageCommand.TogglePlayPause,
+                                )
+                                true
+                            }
+                            ShortcutKey.LEFT -> {
+                                val delta = if (keyEvent.isShiftPressed) {
+                                    -StudioShortcutResolver.SEEK_STEP_FINE_MS
+                                } else {
+                                    -StudioShortcutResolver.SEEK_STEP_NORMAL_MS
+                                }
+                                commandSeq += 1L
+                                stageCommand = VideoStageCommandEvent(
+                                    id = commandSeq,
+                                    command = VideoStageCommand.SeekRelative(delta),
+                                )
+                                true
+                            }
+                            ShortcutKey.RIGHT -> {
+                                val delta = if (keyEvent.isShiftPressed) {
+                                    StudioShortcutResolver.SEEK_STEP_FINE_MS
+                                } else {
+                                    StudioShortcutResolver.SEEK_STEP_NORMAL_MS
+                                }
+                                commandSeq += 1L
+                                stageCommand = VideoStageCommandEvent(
+                                    id = commandSeq,
+                                    command = VideoStageCommand.SeekRelative(delta),
+                                )
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .testTag("clip_detail_dialog"),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = clip.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${formatDurationMs(clip.originalDurationMs)} → ${formatDurationMs(clip.outputDurationMs)} · ${clip.qualityPreset} Flow",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("detail_close_button"),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.action_close),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = clip.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${formatDurationMs(clip.originalDurationMs)} → ${formatDurationMs(clip.outputDurationMs)} · ${clip.qualityPreset} Flow",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .handHoverCursor()
+                                .testTag("detail_close_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                            )
+                        }
                     }
-                }
 
-                VideoPlayerStage(
-                    videoUri = Uri.fromFile(File(clip.filePath)),
-                    badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
-                    resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
-                    playbackSpeed = 1.0f,
-                )
+                    VideoPlayerStage(
+                        videoUri = Uri.fromFile(File(clip.filePath)),
+                        badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
+                        resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
+                        playbackSpeed = 1.0f,
+                        externalCommand = stageCommand,
+                        minStageHeight = stageMinHeight,
+                        maxStageHeight = stageMaxHeight,
+                    )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = onSaveToGallery,
-                        enabled = !clip.savedToGallery,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("detail_save_gallery_button"),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else PurrMoIcons.SaveAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (clip.savedToGallery) R.string.action_saved_gallery else R.string.action_save_gallery,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Button(
+                            onClick = onSaveToGallery,
+                            enabled = !clip.savedToGallery,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .handHoverCursor(enabled = !clip.savedToGallery)
+                                .testTag("detail_save_gallery_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (clip.savedToGallery) Icons.Rounded.CheckCircle else PurrMoIcons.SaveAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (clip.savedToGallery) R.string.action_saved_gallery else R.string.action_save_gallery,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onShare,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .handHoverCursor()
+                                .testTag("detail_share_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_share_clip))
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onShare,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("detail_share_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_share_clip))
-                    }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = onRenameClick,
-                        modifier = Modifier.testTag("detail_rename_button"),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_rename))
-                    }
-                    TextButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.testTag("detail_delete_button"),
-                    ) {
-                        Icon(
-                            PurrMoIcons.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.action_delete),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        TextButton(
+                            onClick = onRenameClick,
+                            modifier = Modifier
+                                .handHoverCursor()
+                                .testTag("detail_rename_button"),
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.action_rename))
+                        }
+                        TextButton(
+                            onClick = onDeleteClick,
+                            modifier = Modifier
+                                .handHoverCursor()
+                                .testTag("detail_delete_button"),
+                        ) {
+                            Icon(
+                                PurrMoIcons.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.action_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -629,6 +735,10 @@ private fun RenameClipDialog(
                 onValueChange = { if (it.length <= 48) draft = it },
                 label = { Text(stringResource(R.string.dialog_rename_hint)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (isValid) onConfirm(draft.trim()) },
+                ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -639,13 +749,18 @@ private fun RenameClipDialog(
             Button(
                 onClick = { onConfirm(draft.trim()) },
                 enabled = isValid,
-                modifier = Modifier.testTag("confirm_rename_clip_button"),
+                modifier = Modifier
+                    .handHoverCursor(enabled = isValid)
+                    .testTag("confirm_rename_clip_button"),
             ) {
                 Text(stringResource(R.string.dialog_confirm))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.handHoverCursor(),
+            ) {
                 Text(stringResource(R.string.dialog_cancel))
             }
         },

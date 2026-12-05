@@ -89,16 +89,23 @@ object SharedVideoIntentParser {
     }
 
     /**
-     * Rejects external `file://` URIs that resolve inside PurrMo's own private app data,
-     * cache, or database directories so third-party apps cannot probe internal files via `ACTION_VIEW`.
+     * Rejects external `file://` URIs containing null bytes, targeting virtual system filesystems
+     * (`/proc`, `/sys`, `/dev`), or resolving inside PurrMo's own private app data, cache, or
+     * database directories so third-party apps cannot probe internal files via `ACTION_VIEW`.
      */
     internal fun isExternalFilePathAllowed(
         filePath: String?,
         privateAppRoots: List<String>,
     ): Boolean {
         if (filePath.isNullOrBlank()) return false
-        if (privateAppRoots.isEmpty()) return true
+        if (filePath.indexOf('\u0000') >= 0) return false
+
+        val normalizedRaw = filePath.replace('\\', '/').trim()
+        if (isBlockedSystemPath(normalizedRaw)) return false
+
         val canonicalTarget = runCatching { File(filePath).canonicalPath }.getOrNull() ?: return false
+        if (isBlockedSystemPath(canonicalTarget)) return false
+        if (privateAppRoots.isEmpty()) return true
         return privateAppRoots
             .filter { it.isNotBlank() }
             .none { root ->
@@ -107,5 +114,12 @@ object SharedVideoIntentParser {
                 canonicalTarget == normalizedRoot ||
                     canonicalTarget.startsWith(normalizedRoot + File.separatorChar)
             }
+    }
+
+    private fun isBlockedSystemPath(path: String): Boolean {
+        val lower = path.lowercase()
+        return lower == "/proc" || lower.startsWith("/proc/") ||
+            lower == "/sys" || lower.startsWith("/sys/") ||
+            lower == "/dev" || lower.startsWith("/dev/")
     }
 }

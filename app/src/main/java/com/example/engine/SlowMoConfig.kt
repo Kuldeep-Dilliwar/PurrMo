@@ -60,12 +60,37 @@ enum class TargetFpsPreset(
         targetFps = 240,
         displayName = "240 fps",
         cuteHint = "Zoomies",
+    ),
+    CUSTOM(
+        targetFps = null,
+        displayName = "Custom",
+        cuteHint = "Any Hz",
     );
 
-    fun resolveTargetFps(sourceFps: Int, maxHardwareFps: Int = 240): Int {
-        val safeSource = sourceFps.coerceIn(15, 240)
-        val desired = targetFps ?: safeSource
-        return desired.coerceIn(15, maxHardwareFps.coerceAtLeast(30))
+    fun resolveTargetFps(
+        sourceFps: Int,
+        maxHardwareFps: Int = MAX_CUSTOM_FPS,
+        customTargetFps: Int? = null,
+    ): Int {
+        val safeSource = sourceFps.coerceIn(MIN_CUSTOM_FPS, MAX_CUSTOM_FPS)
+        val desired = when (this) {
+            MATCH_SOURCE -> safeSource
+            CUSTOM -> clampCustomFps(customTargetFps ?: DEFAULT_CUSTOM_FPS)
+            else -> targetFps ?: safeSource
+        }
+        return desired.coerceIn(MIN_CUSTOM_FPS, maxHardwareFps.coerceAtLeast(30))
+    }
+
+    companion object {
+        const val MIN_CUSTOM_FPS = 15
+        const val MAX_CUSTOM_FPS = 240
+        const val DEFAULT_CUSTOM_FPS = 90
+        val QUICK_CUSTOM_FPS_PRESETS: List<Int> = listOf(48, 72, 90, 144, 165)
+
+        fun clampCustomFps(fps: Int): Int = fps.coerceIn(MIN_CUSTOM_FPS, MAX_CUSTOM_FPS)
+
+        fun parseCustomFpsInput(raw: String): Int? =
+            raw.trim().toIntOrNull()?.let { clampCustomFps(it) }
     }
 }
 
@@ -324,6 +349,7 @@ data class RenderResult(
     val totalOutputFrames: Int,
     val renderElapsedMs: Long = 0L,
     val averageRenderFps: Float = 0f,
+    val wasAudioDropped: Boolean = false,
 ) {
     val wasFpsHardwareCapped: Boolean
         get() = requestedFps > fps

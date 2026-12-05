@@ -23,9 +23,37 @@ data class QuickLengthPreset(
     val durationMs: Long,
 )
 
+data class QuickNudgePreset(
+    val label: String,
+    val deltaMs: Long,
+)
+
+/**
+ * Self-measuring responsive dimensions & layout mode for the Purr-cise Time Wheel across
+ * foldable cover screens (300dp), compact portrait phones, rotated landscape phones, large
+ * accessibility font scales (1.3x–2.0x), tablets, ChromeOS, and Waydroid/PC windows.
+ */
+data class WheelLayoutSpec(
+    val isTwoColumn: Boolean,
+    val isDesktopModal: Boolean,
+    val isShortViewport: Boolean,
+    val isNarrowViewport: Boolean,
+    val useCompactFooter: Boolean,
+    val maxSheetWidthDp: Int,
+    val wheelItemHeightDp: Int,
+    val digitFontSizeSp: Int,
+    val separatorWidthDp: Int,
+    val frameCardHeightDp: Int,
+    val stepperArrowHeightDp: Int,
+) {
+    val wheelTotalHeightDp: Int
+        get() = wheelItemHeightDp * 3
+}
+
 /**
  * Pure-Kotlin time math, smart unit detection (`MM:SS.MS` vs `HH:MM:SS.MS`), per-column boundary
- * caps, and non-fighting Start/End synchronization for PurrMo's cute alarm-style trim wheel picker.
+ * caps, non-fighting Start/End synchronization, and multi-device responsive layout math for
+ * PurrMo's cute alarm-style trim wheel picker.
  */
 object TrimTimeWheelHelper {
 
@@ -36,12 +64,99 @@ object TrimTimeWheelHelper {
     const val MS_STEP: Int = 50
     const val MAX_MS_STEP_INDEX: Int = (1000 / MS_STEP) - 1 // 19 -> 950ms
 
+    const val TWO_COLUMN_MIN_WIDTH_DP: Int = 600
+
     val QUICK_LENGTH_PRESETS: List<QuickLengthPreset> = listOf(
         QuickLengthPreset(label = "10s", durationMs = 10_000L),
         QuickLengthPreset(label = "20s", durationMs = 20_000L),
         QuickLengthPreset(label = "30s", durationMs = 30_000L),
         QuickLengthPreset(label = "1m", durationMs = 60_000L),
     )
+
+    val QUICK_NUDGE_PRESETS: List<QuickNudgePreset> = listOf(
+        QuickNudgePreset(label = "-1s", deltaMs = -1_000L),
+        QuickNudgePreset(label = "-50ms", deltaMs = -MS_STEP.toLong()),
+        QuickNudgePreset(label = "+50ms", deltaMs = MS_STEP.toLong()),
+        QuickNudgePreset(label = "+1s", deltaMs = 1_000L),
+    )
+
+    /**
+     * Computes viewport-safe, font-scale-resilient dimensions for [com.example.ui.components.TrimTimeWheelBottomSheet]
+     * so digits, frame cards, quick chips, and footer buttons never clip or overlap on any device.
+     */
+    fun resolveWheelLayoutSpec(
+        availableWidthDp: Int,
+        availableHeightDp: Int,
+        fontScale: Float = 1.0f,
+        showHours: Boolean = false,
+    ): WheelLayoutSpec {
+        val safeWidth = availableWidthDp.coerceAtLeast(260)
+        val safeHeight = availableHeightDp.coerceAtLeast(300)
+        val safeFontScale = if (fontScale.isFinite()) fontScale.coerceIn(0.85f, 2.2f) else 1.0f
+
+        val isTwoColumn = safeWidth >= TWO_COLUMN_MIN_WIDTH_DP
+        val isShortViewport = safeHeight < 520
+        val isNarrowViewport = safeWidth < 360
+        val maxSheetWidthDp = if (isTwoColumn) 780 else 560
+        val useCompactFooter = !isTwoColumn && (safeWidth < 370 || safeFontScale >= 1.3f)
+
+        val effectiveSheetWidth = minOf(safeWidth, maxSheetWidthDp)
+        val drumWidthDp = if (isTwoColumn) {
+            ((effectiveSheetWidth - 68) * 0.52f).toInt().coerceAtLeast(220)
+        } else {
+            (effectiveSheetWidth - 36).coerceAtLeast(220)
+        }
+
+        val columnCount = if (showHours) 4 else 3
+        val separatorCount = columnCount - 1
+        val separatorWidthDp = when {
+            drumWidthDp < 270 -> 6
+            showHours && drumWidthDp < 340 -> 8
+            showHours -> 11
+            else -> 15
+        }
+
+        val perColumnWidthDp = ((drumWidthDp - 20 - separatorCount * separatorWidthDp) / columnCount)
+            .coerceAtLeast(44)
+        // Ensure 3 tabular digits ("000") fit cleanly inside a single column at any system fontScale
+        val maxSafeSp = ((perColumnWidthDp * 0.92f) / (1.88f * safeFontScale)).toInt()
+        val baseSp = (if (showHours) 22 else 26) -
+            (if (isShortViewport) 2 else 0) -
+            (if (isNarrowViewport) 2 else 0)
+        val digitFontSizeSp = minOf(baseSp, maxSafeSp).coerceIn(13, 26)
+
+        val renderedDigitDp = (digitFontSizeSp * safeFontScale).toInt()
+        val baseRowHeight = if (isShortViewport) 38 else 44
+        val wheelItemHeightDp = maxOf(baseRowHeight, renderedDigitDp + 16).coerceIn(38, 60)
+
+        val baseCardHeight = when {
+            isShortViewport -> 74
+            isTwoColumn -> 104
+            isNarrowViewport -> 86
+            else -> 94
+        }
+        val fontBoostDp = if (safeFontScale > 1.15f) {
+            ((safeFontScale - 1.0f) * 24f).toInt()
+        } else {
+            0
+        }
+        val frameCardHeightDp = (baseCardHeight + fontBoostDp).coerceIn(74, 128)
+        val stepperArrowHeightDp = if (isShortViewport) 32 else 36
+
+        return WheelLayoutSpec(
+            isTwoColumn = isTwoColumn,
+            isDesktopModal = isTwoColumn,
+            isShortViewport = isShortViewport,
+            isNarrowViewport = isNarrowViewport,
+            useCompactFooter = useCompactFooter,
+            maxSheetWidthDp = maxSheetWidthDp,
+            wheelItemHeightDp = wheelItemHeightDp,
+            digitFontSizeSp = digitFontSizeSp,
+            separatorWidthDp = separatorWidthDp,
+            frameCardHeightDp = frameCardHeightDp,
+            stepperArrowHeightDp = stepperArrowHeightDp,
+        )
+    }
 
     fun shouldShowHours(totalDurationMs: Long): Boolean = totalDurationMs >= ONE_HOUR_MS
 

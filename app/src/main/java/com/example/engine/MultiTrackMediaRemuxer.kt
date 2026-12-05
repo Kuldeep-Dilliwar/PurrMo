@@ -251,6 +251,10 @@ object MultiTrackMediaRemuxer {
             }
 
             if (isCancelled.get()) return false
+            if (includeAudio && audioTrackIndices.isNotEmpty() && preparedAudioTracks.isEmpty()) {
+                Log.w(TAG, "Multi-track remux prepared 0 audio tracks despite ${audioTrackIndices.size} source track(s); yielding to fallback")
+                return false
+            }
             if (preparedAudioTracks.isEmpty() && preparedSubtitleTracks.isEmpty()) {
                 return false
             }
@@ -274,19 +278,19 @@ object MultiTrackMediaRemuxer {
             val muxAudioTracks = preparedAudioTracks.map { muxer.addAudioTrack(it.config) }
             val muxSubtitleTracks = preparedSubtitleTracks.map { muxer.addSubtitleTrack(it.config) }
 
-            // Stream H.264 video frames directly from videoOnlyFile (no video RAM buffering)
-            val copyBuf = ByteBuffer.allocateDirect(512 * 1024)
+            // Stream H.264 video frames directly from videoOnlyFile with dynamic 4K/8K buffer sizing
+            val videoReader = DynamicSampleBufferReader.forVideoFormat(videoFormat)
             var videoSamplesWritten = 0
             var lastVideoPtsUs = -1L
             while (true) {
                 if (isCancelled.get()) return false
-                copyBuf.clear()
-                val size = videoExtractor.readSampleData(copyBuf, 0)
+                val size = videoReader.readSample(videoExtractor)
                 val pts = videoExtractor.sampleTime
                 if (size < 0 || pts < 0L) break
                 val safePts = pts.coerceAtLeast(if (lastVideoPtsUs < 0L) 0L else lastVideoPtsUs + 1L)
                 lastVideoPtsUs = safePts
                 val bytes = ByteArray(size)
+                val copyBuf = videoReader.buffer
                 copyBuf.position(0)
                 copyBuf.limit(size)
                 copyBuf.get(bytes)
@@ -433,15 +437,14 @@ object MultiTrackMediaRemuxer {
                 extractor.seekTo(videoOriginPtsUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
-            val readBuf = ByteBuffer.allocateDirect(256 * 1024)
+            val audioReader = DynamicSampleBufferReader.forAudioFormat(inFormat)
             val packets = ArrayList<EncodedPacket>(512)
             var lastPtsUs = -1L
             val maxSourcePtsUs = videoOriginPtsUs + actualVideoDurationUs + 25_000L
 
             while (true) {
                 if (isCancelled.get()) return null
-                readBuf.clear()
-                val size = extractor.readSampleData(readBuf, 0)
+                val size = audioReader.readSample(extractor)
                 val ptsUs = extractor.sampleTime
                 if (size < 0 || ptsUs > maxSourcePtsUs) break
 
@@ -453,6 +456,7 @@ object MultiTrackMediaRemuxer {
                 )
                 if (shiftedPts != null && size > 0) {
                     lastPtsUs = shiftedPts
+                    val readBuf = audioReader.buffer
                     readBuf.position(0)
                     readBuf.limit(size)
                     val bytes = ByteArray(size)
@@ -556,7 +560,7 @@ object MultiTrackMediaRemuxer {
                     outIdx >= 0 -> {
                         val eos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val decPts = decInfo.presentationTimeUs
-                        if (decInfo.size > 0 && decPts >= videoOriginPtsUs - 5_000L && decPts <= videoEndPtsUs + 5_000L) {
+                        if (decInfo.size > 0 && decPts >= videoOriginPtsUs - 25_000L && decPts <= videoEndPtsUs + 25_000L) {
                             val outBuf = decoder.getOutputBuffer(outIdx)!!
                             outBuf.position(decInfo.offset)
                             outBuf.limit(decInfo.offset + decInfo.size)
@@ -741,16 +745,16 @@ object MultiTrackMediaRemuxer {
                 extractor.seekTo(seekTargetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
-            val readBuf = ByteBuffer.allocateDirect(64 * 1024)
+            val subReader = DynamicSampleBufferReader.forSubtitleFormat(null)
             val rawCues = mutableListOf<RawSubtitleCue>()
             while (true) {
                 if (isCancelled.get()) return null
-                readBuf.clear()
-                val size = extractor.readSampleData(readBuf, 0)
+                val size = subReader.readSample(extractor)
                 val ptsUs = extractor.sampleTime
                 if (size < 0 || ptsUs < 0L || ptsUs > videoEndPtsUs + 50_000L) break
 
                 val bytes = ByteArray(size)
+                val readBuf = subReader.buffer
                 readBuf.position(0)
                 readBuf.limit(size)
                 readBuf.get(bytes)

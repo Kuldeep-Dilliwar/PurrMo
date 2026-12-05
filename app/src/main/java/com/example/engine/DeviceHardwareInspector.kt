@@ -1,5 +1,7 @@
 package com.example.engine
 
+import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -7,8 +9,10 @@ import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES30
 import android.os.Build
+import android.view.Display
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class AccelerationMode {
     HARDWARE,
@@ -253,12 +257,29 @@ object DeviceHardwareInspector {
         preset: TargetFpsPreset,
         sourceFps: Int,
         maxHardwareFps: Int,
+        customTargetFps: Int? = null,
     ): Int? {
         if (preset == TargetFpsPreset.MATCH_SOURCE) return null
-        val desired = preset.resolveTargetFps(sourceFps = sourceFps, maxHardwareFps = 240)
-        val safeCap = maxHardwareFps.coerceIn(24, 240)
+        val desired = preset.resolveTargetFps(
+            sourceFps = sourceFps,
+            maxHardwareFps = TargetFpsPreset.MAX_CUSTOM_FPS,
+            customTargetFps = customTargetFps,
+        )
+        val safeCap = maxHardwareFps.coerceIn(24, TargetFpsPreset.MAX_CUSTOM_FPS)
         return if (desired > safeCap) safeCap else null
     }
+
+    /**
+     * Reads the device's active primary display refresh rate (e.g. 60, 90, 120, 144 Hz) using
+     * [DisplayManager] with zero deprecated WindowManager APIs, clamped cleanly to [15..240].
+     */
+    fun detectDisplayRefreshHz(context: Context): Int? = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java) ?: return@runCatching null
+        val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return@runCatching null
+        val activeHz = display.refreshRate
+        if (!activeHz.isFinite() || activeHz <= 1f) return@runCatching null
+        TargetFpsPreset.clampCustomFps(activeHz.roundToInt())
+    }.getOrNull()
 
     private fun probeDeviceHardware(): DeviceHardwareProfile {
         val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)

@@ -5,6 +5,10 @@
     <uses-feature
         android:glEsVersion="0x00030000"
         android:required="true" />
+    <!-- Allow installation & pointer-first usage on Waydroid, ChromeOS, PCs, and Android Desktop Mode -->
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
 
     <!-- Foreground service + WakeLock so optical-flow GPU rendering completes smoothly in background or screen-off -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -27,6 +31,7 @@
             android:launchMode="singleTask"
             android:documentLaunchMode="never"
             android:maxRecents="1"
+            android:resizeableActivity="true"
             android:theme="@style/Theme.PurrMo">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

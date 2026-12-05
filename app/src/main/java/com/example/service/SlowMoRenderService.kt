@@ -49,6 +49,7 @@ data class RenderJobRequest(
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+    val customTargetFps: Int? = null,
     val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
     val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
@@ -109,6 +110,7 @@ object RenderServiceController {
             smoothnessPreset = request.smoothnessPreset,
             outputQuality = request.outputQuality,
             targetFpsPreset = request.targetFpsPreset,
+            customTargetFps = request.customTargetFps,
             engineMode = request.engineMode,
             gpuThermalMode = request.gpuThermalMode,
             muteAudio = request.muteAudio,
@@ -398,6 +400,7 @@ object RenderServiceController {
                 smoothnessPreset = job.smoothnessPreset,
                 outputQuality = job.outputQuality,
                 targetFpsPreset = job.targetFpsPreset,
+                customTargetFps = job.customTargetFps,
                 engineMode = job.engineMode,
                 gpuThermalMode = job.gpuThermalMode,
                 muteAudio = job.muteAudio,
@@ -450,6 +453,7 @@ object RenderServiceController {
                         requestedFps = result.requestedFps,
                         renderElapsedMs = result.renderElapsedMs,
                         averageRenderFps = result.averageRenderFps,
+                        wasAudioDropped = result.wasAudioDropped,
                     ),
                 )
             }

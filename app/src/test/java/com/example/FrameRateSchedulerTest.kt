@@ -1,10 +1,12 @@
 package com.example
 
+import com.example.engine.DeviceHardwareInspector
 import com.example.engine.FrameRateScheduler
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -259,5 +261,79 @@ class FrameRateSchedulerTest {
             actualVideoDurationUs = 0L,
         )
         assertEquals(192_000, fallbackFrames)
+    }
+
+    @Test
+    fun customFpsClampsParsesAndRespectsHardwareCap() {
+        assertEquals(15, TargetFpsPreset.clampCustomFps(5))
+        assertEquals(240, TargetFpsPreset.clampCustomFps(360))
+        assertEquals(90, TargetFpsPreset.clampCustomFps(90))
+        assertEquals(144, TargetFpsPreset.parseCustomFpsInput(" 144 "))
+        assertEquals(15, TargetFpsPreset.parseCustomFpsInput("8"))
+        assertEquals(240, TargetFpsPreset.parseCustomFpsInput("999"))
+        assertNull(TargetFpsPreset.parseCustomFpsInput(""))
+        assertNull(TargetFpsPreset.parseCustomFpsInput("abc"))
+
+        // Custom 90 fps on 120fps-capable hardware stays uncapped
+        assertEquals(
+            90,
+            FrameRateScheduler.resolveSafeOutputFps(
+                sourceFps = 30,
+                preset = TargetFpsPreset.CUSTOM,
+                maxHardwareFps = 120,
+                customTargetFps = 90,
+            ),
+        )
+        assertNull(
+            DeviceHardwareInspector.cappedFpsForPreset(
+                preset = TargetFpsPreset.CUSTOM,
+                sourceFps = 30,
+                maxHardwareFps = 120,
+                customTargetFps = 90,
+            ),
+        )
+
+        // Custom 144 fps on 120fps-capped 4K hardware reports cap at 120 fps
+        assertEquals(
+            120,
+            FrameRateScheduler.resolveSafeOutputFps(
+                sourceFps = 30,
+                preset = TargetFpsPreset.CUSTOM,
+                maxHardwareFps = 120,
+                customTargetFps = 144,
+            ),
+        )
+        assertEquals(
+            120,
+            DeviceHardwareInspector.cappedFpsForPreset(
+                preset = TargetFpsPreset.CUSTOM,
+                sourceFps = 30,
+                maxHardwareFps = 120,
+                customTargetFps = 144,
+            ),
+        )
+    }
+
+    @Test
+    fun customDisplayRefreshRatesScheduleExactZeroDriftTimeline() {
+        for (customHz in TargetFpsPreset.QUICK_CUSTOM_FPS_PRESETS) {
+            val scheduler = FrameRateScheduler(
+                speedFactor = SpeedPreset.NORMAL_BOOST.factor,
+                targetFps = customHz,
+            )
+            val emitted = mutableListOf<FrameRateScheduler.ScheduledFrame>()
+            emitted.add(scheduler.onFirstSourceFrame(0L))
+
+            // Feed 1.0s of 30fps video
+            for (i in 1..30) {
+                val ptsUs = (i.toLong() * 1_000_000L) / 30L
+                emitted.addAll(scheduler.onNextSourceFrame(ptsUs))
+            }
+
+            assertEquals("Expected exact frame count for ${customHz}Hz", customHz + 1, emitted.size)
+            assertEquals(0L, emitted.first().presentationTimeUs)
+            assertEquals(1_000_000L, emitted.last().presentationTimeUs)
+            assertEquals(1_000_000L, scheduler.totalScheduledDurationUs)
+        }
     }
 }

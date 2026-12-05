@@ -13,14 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -28,18 +25,15 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +66,6 @@ import kotlin.math.roundToInt
  * Interactive Strawberry Milk & Blush Pink bottom sheet for viewing live background rendering,
  * reordering waiting clips by priority, cancelling jobs, and enabling screen-off battery boost.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RenderQueueSheet(
     snapshot: RenderQueueSnapshot,
@@ -87,7 +80,6 @@ fun RenderQueueSheet(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var batteryUnrestricted by remember {
         mutableStateOf(BatteryOptimizationHelper.isBatteryUnrestricted(context))
@@ -104,20 +96,37 @@ fun RenderQueueSheet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        modifier = Modifier.testTag("render_queue_sheet"),
+    AdaptivePurrSheet(
+        onDismiss = onDismiss,
+        sheetTestTag = "render_queue_sheet",
+        maxDesktopWidth = 600.dp,
+        footer = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .handHoverCursor()
+                        .testTag("render_queue_close_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_sheet_done),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Sheet Header
@@ -166,7 +175,9 @@ fun RenderQueueSheet(
                 if (snapshot.totalRemainingCount > 0) {
                     TextButton(
                         onClick = onCancelAll,
-                        modifier = Modifier.testTag("queue_cancel_all_button"),
+                        modifier = Modifier
+                            .handHoverCursor()
+                            .testTag("queue_cancel_all_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.queue_cancel_all),
@@ -217,6 +228,7 @@ fun RenderQueueSheet(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .handHoverCursor()
                                 .testTag("open_battery_settings_button"),
                         ) {
                             Text(
@@ -263,7 +275,7 @@ fun RenderQueueSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${activeJob.speedPreset.label} · ${activeJob.targetFpsPreset.displayName} · ${activeJob.outputQuality.displayName} · ${formatDurationMs(activeJob.trimmedDurationMs)} → ${formatDurationMs(activeJob.projectedOutputDurationMs)}",
+                                    text = "${activeJob.speedPreset.label} · ${activeJob.targetFpsDisplayLabel} · ${activeJob.outputQuality.displayName} · ${formatDurationMs(activeJob.trimmedDurationMs)} → ${formatDurationMs(activeJob.projectedOutputDurationMs)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -317,6 +329,7 @@ fun RenderQueueSheet(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .height(48.dp)
+                                    .handHoverCursor()
                                     .testTag("queue_cancel_current_button"),
                             ) {
                                 Text(
@@ -380,6 +393,7 @@ fun RenderQueueSheet(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .handHoverCursor()
                                 .clickable {
                                     onDismiss()
                                     onOpenCompletedClip(clip)
@@ -490,7 +504,7 @@ private fun QueuedJobRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${job.speedPreset.label} · ${job.targetFpsPreset.displayName} · ${job.engineMode.shortBadge} · ${job.outputQuality.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
+                        text = "${job.speedPreset.label} · ${job.targetFpsDisplayLabel} · ${job.engineMode.shortBadge} · ${job.outputQuality.displayName} · ${formatDurationMs(job.trimmedDurationMs)} → ${formatDurationMs(job.projectedOutputDurationMs)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -506,7 +520,9 @@ private fun QueuedJobRowCard(
                 if (!isFirst) {
                     IconButton(
                         onClick = onBumpToNext,
-                        modifier = Modifier.testTag("queue_bump_${job.jobId}"),
+                        modifier = Modifier
+                            .handHoverCursor()
+                            .testTag("queue_bump_${job.jobId}"),
                     ) {
                         Icon(
                             imageVector = PurrMoIcons.VerticalAlignTop,
@@ -518,7 +534,9 @@ private fun QueuedJobRowCard(
                 IconButton(
                     onClick = onMoveUp,
                     enabled = !isFirst,
-                    modifier = Modifier.testTag("queue_up_${job.jobId}"),
+                    modifier = Modifier
+                        .handHoverCursor(enabled = !isFirst)
+                        .testTag("queue_up_${job.jobId}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -528,7 +546,9 @@ private fun QueuedJobRowCard(
                 IconButton(
                     onClick = onMoveDown,
                     enabled = !isLast,
-                    modifier = Modifier.testTag("queue_down_${job.jobId}"),
+                    modifier = Modifier
+                        .handHoverCursor(enabled = !isLast)
+                        .testTag("queue_down_${job.jobId}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -537,7 +557,9 @@ private fun QueuedJobRowCard(
                 }
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.testTag("queue_remove_${job.jobId}"),
+                    modifier = Modifier
+                        .handHoverCursor()
+                        .testTag("queue_remove_${job.jobId}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,

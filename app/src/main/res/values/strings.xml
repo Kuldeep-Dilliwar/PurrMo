@@ -41,6 +41,15 @@
     <string name="fps_already_smooth_hint">Source is already %1$d fps — try a higher FPS or Slow-Mo for extra silkiness!</string>
     <string name="fps_hw_capped_notice">Hardware capped %1$d fps → %2$d fps at %3$d×%4$d to keep video razor sharp.</string>
     <string name="fps_chip_cap_hint">Cap %1$d</string>
+    <string name="fps_custom_title">Custom FPS</string>
+    <string name="fps_custom_subtitle">Match any screen Hz (15–240)</string>
+    <string name="fps_custom_cap_subtitle">Hardware caps to %1$d fps at this resolution</string>
+    <string name="fps_value_short">%1$d fps</string>
+    <string name="fps_custom_match_screen">Match Screen (%1$d Hz)</string>
+    <string name="fps_custom_hw_ok">Hardware OK</string>
+    <string name="fps_custom_range_hint">15–240 fps · Lock video FPS to your screen\'s refresh rate to eliminate frame drops.</string>
+    <string name="cd_custom_fps_decrement">Decrease custom FPS by 1</string>
+    <string name="cd_custom_fps_increment">Increase custom FPS by 1</string>
     <string name="hw_pill_checking">Checking Purr Engine…</string>
     <string name="hw_pill_checking_sub">Probing hardware encoder &amp; GPU capabilities</string>
     <string name="hw_pill_zero_copy_title">Zero-Copy GPU · Hardware Accelerated</string>
@@ -92,6 +101,7 @@
     <string name="audio_no_audio_label">No Audio</string>
     <string name="audio_tracks_detected_hint">All %1$d audio tracks preserved with names &amp; language labels.</string>
     <string name="audio_tracks_named_hint">Preserving: %1$s</string>
+    <string name="audio_dropped_notice">Saved without sound — this clip\'s audio track couldn\'t be attached even after AAC transcoding.</string>
     <string name="label_subtitles">Subtitles</string>
     <string name="subtitles_keep_label">Keep Soft (%1$d)</string>
     <string name="subtitles_off_label">No Subtitles</string>
@@ -198,6 +208,10 @@
     <string name="trim_wheel_cancel">Cancel</string>
     <string name="cd_wheel_start_frame">Start frame preview at %1$s. Tap to edit clip start time.</string>
     <string name="cd_wheel_end_frame">End frame preview at %1$s. Tap to edit clip end time.</string>
+    <string name="cd_wheel_increase_unit">Increase %1$s</string>
+    <string name="cd_wheel_decrease_unit">Decrease %1$s</string>
+    <string name="cd_wheel_nudge">Adjust active trim time by %1$s</string>
+    <string name="trim_wheel_nudge_label">Fine nudge</string>
 
     <!-- Incoming Share & Open With -->
     <string name="share_incoming_loaded">Meow! Shared video loaded in Studio — ready to purr-fect!</string>
@@ -205,6 +219,20 @@
     <string name="share_incoming_invalid">Could not open that shared video. Try sharing an MP4 or MOV clip.</string>
     <string name="studio_importing_shared">Importing video into Studio…</string>
     <string name="action_render_busy">Waiting for current PurrMo to finish…</string>
+
+    <!-- Keyboard & Mouse Shortcuts (PC / Waydroid / Emulator) -->
+    <string name="about_section_shortcuts">Keyboard &amp; Mouse Shortcuts (PC / Waydroid)</string>
+    <string name="about_shortcuts_subtitle">Works automatically with physical keyboards, mice, tablets, and Waydroid.</string>
+    <string name="tooltip_about_licenses">About, Shortcuts &amp; Licenses</string>
+    <string name="tooltip_toggle_theme">Switch Light / Velvet Berry Theme</string>
+    <string name="tooltip_play_pause">Play / Pause (Space or K)</string>
+    <string name="tooltip_change_video">Pick another video</string>
+    <string name="tooltip_render_start">Start rendering (Ctrl + Enter)</string>
+    <string name="tooltip_trim_in">Set Trim Start · Press I or open Time Wheel</string>
+    <string name="tooltip_trim_out">Set Trim End · Press O or open Time Wheel</string>
+    <string name="tooltip_mute_toggle">Toggle soundtrack mute (M)</string>
+    <string name="snackbar_shortcut_trim_in">Trim Start (In) set to %1$s</string>
+    <string name="snackbar_shortcut_trim_out">Trim End (Out) set to %1$s</string>
 
     <!-- Errors -->
     <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>

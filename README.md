@@ -37,6 +37,9 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 
 ## What's New
 
+- **Multi-Display Phone, Tablet, PC & Waydroid Studio + Full Mouse & Keyboard Support**: Automatically adapts into a sleek **side-by-side two-pane Studio** on tablets, ChromeOS, PCs, and Waydroid (`>= 840dp`), converts bottom sheets into viewport-safe **centered floating modals** on wide windows (`>= 600dp`), and bounds every video player & dialog height so zero controls clip on short landscape or resizable windows. Includes full keyboard shortcuts (`Space`/`K`, `←`/`→`, `Shift+←`/`→`, `I`/`O` Trim In/Out, `M` Mute, `Ctrl+Enter` Render, `Esc`, plus Time Wheel `↑`/`↓`/`Tab`/`Enter`), **mouse-wheel scrolling** on Time Wheel columns, Trim Filmstrip handles, and Custom FPS, pointer **hand hover cursors**, subtle PC hover tooltips, and a compact **Keyboard & Mouse Shortcuts** guide inside **About & Licenses**!
+- **Custom FPS Mode (15–240 fps) + One-Tap "Match Screen Hz"**: Tap the new **Custom** chip in the Studio FPS selector to open an inline Custom FPS panel with quick display refresh-rate pills (**48**, **72**, **90**, **144**, **165**), a one-tap **Match Screen** button that detects your device's exact display refresh rate (e.g., `90 Hz`, `120 Hz`, `144 Hz`) for zero frame-pacing judder, plus `−`/`+` steppers and direct number entry (safely hardware-capped at render time).
+- **4K / 120fps Dynamic Buffer & Bulletproof Audio Preservation**: Upgraded the streaming remuxer with a dynamically growing sample buffer (`DynamicSampleBufferReader`) that cleanly handles multi-megabyte 4K/8K keyframes without overflowing, plus automatic **AAC-LC transcode fallback** and an honest Result Card notice if an unsupported/corrupt source audio track still renders silent.
 - **Cute Alarm-Style Trim Time Wheel ("Purr-cise Time Wheel") with Live Start & End Frame Previews**: Tap the blush **`In`** or **`Out`** time pills beneath the filmstrip to open a swipe-proof magnetic spinning wheel picker (`MM:SS.MS` with 50ms precision, expanding automatically to `HH:MM:SS.MS` for 1-hour+ videos) featuring side-by-side live decoded **Start (In)** & **End (Out)** video frame preview cards, haptic ticks, one-tap **Use current frame** playhead capture, **`10s` / `20s` / `30s` / `1m`** quick clip length chips, and seek-gated live handle scrubbing that immediately loops your newly trimmed highlight!
 - **MKV & MP4 Track-Name & Full Subtitle Preservation**: Pure-Kotlin Matroska EBML (`MatroskaTrackParser`), ISO-BMFF (`Mp4ContainerTrackParser`), and multi-track MP4 muxer (`MultiTrackMp4Muxer` + `MultiTrackMediaRemuxer` + `SubtitleTrackConverter`) with **zero FFmpeg bloat** (~9 MB APK). Preserves **all audio tracks with their original track titles, ISO 639-2 + BCP-47 (`elng`) languages, and default flags** for VLC & MX Player (audio **ON by default**), transcodes Opus/Vorbis/AC-3/FLAC cleanly to AAC-LC, and extracts **all embedded text subtitle tracks** (`ASS`/`SSA`, `SRT`, `WebVTT`/`wvtt`, `tx3g`, `TTML`, including zlib-compressed MKV subtitles) in one fast streaming pass — keeping every track intact even when quiet inside a trimmed highlight!
 - **Dual Render Engine Selector (`Hybrid (CPU+GPU)` vs. `Zero-Copy (GPU)`) & GPU Thermal Control**: Pick your favorite engine right inside the Studio without swapping APKs — **Hybrid (CPU+GPU)** (default; multi-core DIS patch optical flow + GLES 3.0 GPU warp for cooler, cohesive motion) or **Zero-Copy (GPU)** (100% on-GPU `SurfaceTexture` OES Lucas-Kanade optical flow & warp with zero CPU pixel copies). In **Zero-Copy (GPU)** mode, toggle freely between **Smart Thermal** (adaptive GPU breather pacing via Android thermal APIs with full resolution & FPS) and **Uncapped** (maximum sustained GPU speed). Your preferences are remembered automatically and snapshotted per queued job!
@@ -44,7 +47,7 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
 - **"Your Phone's Purr Engine" Zero-Copy Hardware Inspector**: Live tappable **Zero-Copy GPU · Hardware Accelerated** status pill right beneath the FPS presets, GPU FP16/RGBA8 precision badge, gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS buttons above your device's limit, and a full **720p / 1080p / 4K Max FPS** breakdown sheet.
 - **Render Hardware Priority (Zero Preview Contention)**: Automatically releases the Studio preview `MediaPlayer` and hardware video decoder the instant rendering starts — dedicating 100% of your phone's VPU, GPU, and audio resources to rendering, and keeping the preview gently paused on a crisp still frame until tapped when minimized.
 - **Single-Window Recent Apps (`singleTask`)**: Locked to one clean PurrMo card in Android's Recent Apps across Home, Share Sheet, Open With, and Notifications — reusing your open window and jumping straight to newly shared or finished clips without duplicate windows.
-- **Production & Google Play Hardening**: Play-compliant `mediaProcessing|shortService` Foreground Service (zero `dataSync`), private on-device Auto Backup exclusions, strictly scoped `FileProvider` sharing, canonical path confinement, persisted Velvet Berry dark mode, branded Strawberry Milk launch theme, plus full [`PRIVACY.md`](PRIVACY.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and in-app Open-Source Licenses.
+- **Production & Google Play Hardening**: Play-compliant `mediaProcessing|shortService` Foreground Service (zero `dataSync`), non-touchscreen PC/Waydroid manifest support (`resizeableActivity="true"`), private on-device Auto Backup exclusions, strictly scoped `FileProvider` sharing, canonical path & virtual-filesystem (`/proc`/`/sys`/`/dev`) intent confinement, persisted Velvet Berry dark mode, branded Strawberry Milk launch theme, plus full [`PRIVACY.md`](PRIVACY.md), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and in-app Open-Source Licenses.
 
 ---
 
@@ -55,8 +58,8 @@ Anyone can install **PurrMo** (~9 MB) directly on their Android device (Android 
   - **Zero-Copy (GPU)**: 100% on-GPU `MediaCodec` Surface → `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`) → GPU Lucas-Kanade optical flow & occlusion-aware warp → H.264 Encoder Surface with zero CPU pixel copies (plus automatic fallback to Hybrid on legacy devices).
   - **Selectable GPU Thermal Control** *(Zero-Copy Mode)*: Switch anytime between **Smart Thermal** (reads Android's zero-permission thermal/battery sensors to add gentle GPU cooling breathers when warm while keeping full sharpness & FPS) and **Uncapped** (zero pauses, maximum burst speed).
   - Supports both **1× FPS Boost** (`30 → 60 / 120 / 240 fps` at normal playback speed) and **High-FPS Slow Motion** (`0.5x`, `0.25x`, `0.125x`).
-- **Up to 240 fps (*Zoomies*) with Resolution-First Hardware Guard**:
-  - Choose **Match** (native FPS), **60 fps** (*Silky*), **120 fps** (*Purr*), or **240 fps** (*Zoomies*) with theme-matched monochrome vector icons beside every preset.
+- **Up to 240 fps (*Zoomies*) + Custom FPS (15–240 fps) with Resolution-First Hardware Guard**:
+  - Choose **Match** (native FPS), **60 fps** (*Silky*), **120 fps** (*Purr*), **240 fps** (*Zoomies*), or **Custom** (any rate from `15` to `240 fps` with one-tap **Match Screen Hz** plus `48` / `72` / `90` / `144` / `165` screen-sync pills) with theme-matched monochrome vector icons beside every preset.
   - Prioritizes crisp native resolution first and automatically steps down a resolution-first hardware encoder FPS ladder (`240 → 120 → 60 → 30 fps`) if a phone's H.264 encoder cannot sustain 240 fps at 1080p/4K — showing a friendly hardware-cap note on the Result Card when capped.
 - **Cute Hardware & Zero-Copy Inspector ("Your Phone's Purr Engine")**:
   - Live tappable **Zero-Copy GPU · Hardware Accelerated** status pill right beneath the FPS presets showing your phone's real max FPS for your current video resolution, plus gentle paw cap hints (`Cap 60` / `Cap 120`) on FPS presets above your phone's hardware limit.
@@ -173,7 +176,7 @@ Key GPU, Thermal, Codec & Android Lifecycle engineering details baked in:
 
 | Layer | Technology |
 | --- | --- |
-| **UI & Design** | Kotlin, Jetpack Compose, Material 3, Adaptive `NavigationBar` / `NavigationRail`, Edge-to-Edge Insets |
+| **UI & Design** | Kotlin, Jetpack Compose, Material 3, Adaptive Two-Pane Studio & Floating Modals, `NavigationBar` / `NavigationRail`, Mouse & Keyboard Shortcuts, Edge-to-Edge Insets |
 | **Typography & Lightweight Media** | Bundled WebP Cat Art & Google Fonts (`Fredoka` + `Quicksand`), Theme-Matched `PurrMoIcons` Vector Registry, Native `MediaPlayer` + `TextureView` with `PreviewHardwarePolicy`, LRU-Cached `LocalThumbnailImage` |
 | **Video, Audio & Zero-Copy GPU Engine** | `MediaExtractor`, `MediaCodec` Surface-to-Surface, `SurfaceTexture` (`GL_TEXTURE_EXTERNAL_OES`), `EGL14`, `GLES30` (`#version 300 es`), `ZeroCopyGpuEngine` (On-GPU Pyramidal Lucas-Kanade Flow + Bidirectional Warp), `FrameRateScheduler`, `MultiTrackMp4Muxer`, `MultiTrackMediaRemuxer`, `SubtitleTrackConverter`, `SlowMoAudioMuxer`, `DeviceHardwareInspector` |
 | **Persistence, Background & Export** | Room Database (KSP), `mediaProcessing` Foreground Service + Priority Queue, Single-Task Share/Open-With Routing, Scoped `MediaStore` (`Movies/PurrMo`), `FileProvider` Share Sheet |
@@ -186,11 +189,12 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Rolling Release on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **14 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **16 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `ZeroCopyGpuConfigTest`
   - `RenderEngineAndThermalTest`
   - `MultiTrackAndSubtitleTest`
+  - `DynamicSampleBufferReaderTest`
   - `TrimTimeWheelHelperTest`
   - `TrimPlaybackControllerTest`
   - `OutputResolutionHelperTest`
@@ -199,6 +203,7 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
   - `RenderProgressTrackerTest`
   - `FrameRateSchedulerTest`
   - `DeviceHardwareInspectorTest`
+  - `StudioDesktopInputTest`
   - `ClipStorageSecurityTest`
   - `OpenSourceLicensesTest`
 - Packages the lightweight installable **`PurrMo-latest.apk`** (~9 MB) — plus versioned Play Store **`PurrMo-*.aab`** when signing secrets are set — with `SHA256SUMS.txt` checksums.
@@ -231,12 +236,13 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 14 PurrMo unit test suites
+# Run all 16 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.ZeroCopyGpuConfigTest" \
   --tests "com.example.RenderEngineAndThermalTest" \
   --tests "com.example.MultiTrackAndSubtitleTest" \
+  --tests "com.example.DynamicSampleBufferReaderTest" \
   --tests "com.example.TrimTimeWheelHelperTest" \
   --tests "com.example.TrimPlaybackControllerTest" \
   --tests "com.example.OutputResolutionHelperTest" \
@@ -245,6 +251,7 @@ gradle :app:testDebugUnitTest \
   --tests "com.example.RenderProgressTrackerTest" \
   --tests "com.example.FrameRateSchedulerTest" \
   --tests "com.example.DeviceHardwareInspectorTest" \
+  --tests "com.example.StudioDesktopInputTest" \
   --tests "com.example.ClipStorageSecurityTest" \
   --tests "com.example.OpenSourceLicensesTest"
 

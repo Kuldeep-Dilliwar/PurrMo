@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -35,6 +38,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -58,18 +64,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -77,6 +89,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
@@ -86,32 +99,26 @@ import com.example.R
 import com.example.engine.TrimBoundTarget
 import com.example.engine.TrimTimeWheelHelper
 import com.example.engine.WheelFramePreviewExtractor
+import com.example.engine.WheelLayoutSpec
+import com.example.engine.WheelTimeComponents
+import com.example.ui.input.StudioShortcutResolver
+import com.example.ui.input.WheelShortcutAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-private val WHEEL_ITEM_HEIGHT = 44.dp
-private const val WHEEL_VISIBLE_ROWS = 3
-private val WHEEL_TOTAL_HEIGHT = WHEEL_ITEM_HEIGHT * WHEEL_VISIBLE_ROWS
-
 /**
- * Swipe-proof alarm-clock-style spinning wheel time picker for PurrMo with side-by-side live
- * Start (In) & End (Out) frame preview cards, a compact 3-row magnetic wheel drum, and a
- * permanently pinned bottom action bar.
- *
- * Key architecture choices:
- * - Rendered inside a safe-area-constrained bottom-anchored [Dialog] (`decorFitsSystemWindows = true`)
- *   with ZERO swipe-to-dismiss gesture, so spinning downward on any wheel can never accidentally
- *   dismiss the sheet AND the bottom footer is never pushed below the system navigation bar on
- *   Xiaomi HyperOS / Samsung One UI / Android 14–16 devices.
- * - Uses a 3-zone vertical flex layout (fixed header + scrollable middle body + pinned bottom
- *   action footer with `navigationBarsPadding()`) so `Full Clip`, `Cancel`, and `Apply Trim` are
- *   always 100% visible and comfortably tappable.
- * - [AlarmWheelColumn] gates emissions strictly on genuine user [DragInteraction.Start] / tap
- *   gestures so switching between Start and End or tapping shortcuts (`20s`, `Use current frame`)
- *   never overwrites the newly selected timestamp.
+ * Universal, multi-device alarm-clock-style spinning wheel time picker ("Purr-cise Time Wheel")
+ * engineered to work cleanly across every Android display and input method:
+ * - Compact & narrow phones (300dp foldable covers up to standard portrait phones)
+ * - Large Android accessibility font scales (1.3x–2.0x) with auto-scaled row & card heights
+ * - Rotated landscape phones, unfolded foldables, tablets, ChromeOS, and Waydroid/PC windows
+ *   via a side-by-side two-column floating modal
+ * - Full safe-area cutout, status-bar, gesture-bar, and IME inset protection on all orientations
+ * - Effortless touch drag/fling, per-column `▲`/`▼` steppers, `-1s`/`-50ms`/`+50ms`/`+1s` quick
+ *   nudge pills, mouse scroll wheel, and keyboard arrows/`Tab`/`Enter`/`Esc`.
  */
 @Composable
 fun TrimTimeWheelBottomSheet(
@@ -126,6 +133,8 @@ fun TrimTimeWheelBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val safeTotalMs = totalDurationMs.coerceAtLeast(500L)
     val showHours = remember(safeTotalMs) { TrimTimeWheelHelper.shouldShowHours(safeTotalMs) }
 
@@ -248,12 +257,76 @@ fun TrimTimeWheelBottomSheet(
         draftEndMs = nextEnd
     }
 
+    fun stepActiveByMs(deltaMs: Long) {
+        val currentMs = if (activeTarget == TrimBoundTarget.START) draftStartMs else draftEndMs
+        val targetMs = (currentMs + deltaMs).coerceIn(0L, safeTotalMs)
+        val (nextStart, nextEnd) = if (activeTarget == TrimBoundTarget.START) {
+            TrimTimeWheelHelper.updateStartMs(
+                newStartMs = targetMs,
+                currentStartMs = draftStartMs,
+                currentEndMs = draftEndMs,
+                totalDurationMs = safeTotalMs,
+            )
+        } else {
+            TrimTimeWheelHelper.updateEndMs(
+                newEndMs = targetMs,
+                currentStartMs = draftStartMs,
+                currentEndMs = draftEndMs,
+                totalDurationMs = safeTotalMs,
+            )
+        }
+        draftStartMs = nextStart
+        draftEndMs = nextEnd
+    }
+
+    val sheetFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { sheetFocusRequester.requestFocus() }
+    }
+
     BackHandler(onBack = onDismiss)
 
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(sheetFocusRequester)
+            .focusTarget()
+            .onPreviewKeyEvent { keyEvent ->
+                val action = StudioShortcutResolver.resolveWheelKey(
+                    key = keyEvent.toShortcutKeyOrNull(),
+                    isShiftPressed = keyEvent.isShiftPressed,
+                ) ?: return@onPreviewKeyEvent false
+                when (action) {
+                    WheelShortcutAction.STEP_UP -> stepActiveByMs(TrimTimeWheelHelper.MS_STEP.toLong())
+                    WheelShortcutAction.STEP_DOWN -> stepActiveByMs(-TrimTimeWheelHelper.MS_STEP.toLong())
+                    WheelShortcutAction.STEP_UP_COARSE -> stepActiveByMs(1_000L)
+                    WheelShortcutAction.STEP_DOWN_COARSE -> stepActiveByMs(-1_000L)
+                    WheelShortcutAction.SWITCH_TARGET -> {
+                        activeTarget = if (activeTarget == TrimBoundTarget.START) {
+                            TrimBoundTarget.END
+                        } else {
+                            TrimBoundTarget.START
+                        }
+                    }
+                    WheelShortcutAction.APPLY -> {
+                        onApplyTrim(draftStartMs, draftEndMs)
+                        onDismiss()
+                    }
+                    WheelShortcutAction.DISMISS -> onDismiss()
+                }
+                true
+            },
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val layoutSpec = remember(maxWidth, maxHeight, density.fontScale, showHours) {
+            TrimTimeWheelHelper.resolveWheelLayoutSpec(
+                availableWidthDp = maxWidth.value.toInt(),
+                availableHeightDp = maxHeight.value.toInt(),
+                fontScale = density.fontScale,
+                showHours = showHours,
+            )
+        }
+
         // Dimmed full-screen scrim covering TopAppBar & NavigationBar; tapping outside closes cleanly
         Box(
             modifier = Modifier
@@ -267,24 +340,57 @@ fun TrimTimeWheelBottomSheet(
                 .testTag("wheel_sheet_scrim"),
         )
 
-        val maxSheetHeight = maxHeight * 0.92f
+        val maxSheetHeight = if (layoutSpec.isDesktopModal) maxHeight * 0.92f else maxHeight * 0.92f
+        val sheetShape = if (layoutSpec.isDesktopModal) {
+            RoundedCornerShape(28.dp)
+        } else {
+            RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        }
+
+        // Full safe-area protection:
+        // - Floating modal (landscape phones, tablets, PCs, Waydroid): `safeDrawingPadding()` guards
+        //   top status bar, bottom gesture bar, side camera cutouts, and IME.
+        // - Portrait bottom sheet: guards top status bar, side cutouts, and IME outside, while the
+        //   pinned bottom footer applies `navigationBarsPadding()` so the sheet surface reaches the
+        //   bottom edge seamlessly without clipping buttons behind gesture bars.
+        val containerInsetsModifier = if (layoutSpec.isDesktopModal) {
+            Modifier
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        } else {
+            Modifier
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .imePadding()
+        }
+
+        val clampedPlayheadMs = currentPlayheadMs.coerceIn(0L, safeTotalMs)
+        val startTimeLabel = TrimTimeWheelHelper.formatClockTime(
+            ms = draftStartMs,
+            forceHours = showHours,
+            showMillis = true,
+        )
+        val endTimeLabel = TrimTimeWheelHelper.formatClockTime(
+            ms = draftEndMs,
+            forceHours = showHours,
+            showMillis = true,
+        )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
-            contentAlignment = Alignment.BottomCenter,
+                .then(containerInsetsModifier),
+            contentAlignment = if (layoutSpec.isDesktopModal) Alignment.Center else Alignment.BottomCenter,
         ) {
-            // Bottom-anchored Strawberry Milk / Velvet Berry sheet surface (zero swipe-to-dismiss)
             Surface(
-                shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+                shape = sheetShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 tonalElevation = 6.dp,
                 shadowElevation = 14.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = layoutSpec.maxSheetWidthDp.dp)
                     .heightIn(max = maxSheetHeight)
                     .pointerInput(Unit) {
                         detectTapGestures { /* Absorb background taps inside the sheet */ }
@@ -295,487 +401,1067 @@ fun TrimTimeWheelBottomSheet(
                         .fillMaxWidth()
                         .testTag("trim_time_wheel_sheet"),
                 ) {
-                    // 1. Fixed Top Header
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    // 1. Fixed Top Header (overflow-safe across narrow foldable screens & huge fonts)
+                    WheelSheetHeader(
+                        safeTotalMs = safeTotalMs,
+                        showHours = showHours,
+                        isNarrow = layoutSpec.isNarrowViewport,
+                        isShort = layoutSpec.isShortViewport,
+                    )
+
+                    // 2. Adaptive Body: Side-by-Side 2-Column on Landscape/Tablet/PC, Stacked on Portrait
+                    if (layoutSpec.isTwoColumn) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CatEarBrandMark(size = 26.dp)
-                            Text(
-                                text = stringResource(R.string.trim_wheel_title),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.trim_wheel_video_length,
-                                    TrimTimeWheelHelper.formatClockTime(safeTotalMs, forceHours = showHours),
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-
-                    // 2. Scrollable Middle Body (fits cleanly without scrolling on normal phones,
-                    //    and scrolls smoothly on compact/landscape screens without moving the footer)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        // Side-by-Side Live Start (In) & End (Out) Frame Preview Cards
-                        val startTimeLabel = TrimTimeWheelHelper.formatClockTime(
-                            ms = draftStartMs,
-                            forceHours = showHours,
-                            showMillis = true,
-                        )
-                        val endTimeLabel = TrimTimeWheelHelper.formatClockTime(
-                            ms = draftEndMs,
-                            forceHours = showHours,
-                            showMillis = true,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            WheelFramePreviewCard(
-                                label = stringResource(R.string.trim_wheel_tab_start),
-                                timeText = startTimeLabel,
-                                frameBitmap = startFrameBitmap,
-                                selected = activeTarget == TrimBoundTarget.START,
-                                contentDesc = stringResource(R.string.cd_wheel_start_frame, startTimeLabel),
-                                onClick = { activeTarget = TrimBoundTarget.START },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("wheel_tab_start"),
-                            )
-                            WheelFramePreviewCard(
-                                label = stringResource(R.string.trim_wheel_tab_end),
-                                timeText = endTimeLabel,
-                                frameBitmap = endFrameBitmap,
-                                selected = activeTarget == TrimBoundTarget.END,
-                                contentDesc = stringResource(R.string.cd_wheel_end_frame, endTimeLabel),
-                                onClick = { activeTarget = TrimBoundTarget.END },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("wheel_tab_end"),
-                            )
-                        }
-
-                        // Live Clip & Projected Output Summary Pill
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("wheel_summary_pill"),
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("wheel_two_column_body"),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = PurrMoIcons.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(
-                                        R.string.trim_wheel_clip_summary,
-                                        TrimTimeWheelHelper.formatCompactSpan(selectedClipMs),
-                                        TrimTimeWheelHelper.formatCompactSpan(projectedOutputMs),
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                        }
-
-                        // Compact 3-Row Alarm-Style Cylindrical Spinning Wheel Drum (HR : MIN : SEC . MS)
-                        val drumSurface = MaterialTheme.colorScheme.surfaceContainer
-                        val digitFontSize = if (showHours) 22.sp else 26.sp
-                        val sepWidth = if (showHours) 12.dp else 16.dp
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = drumSurface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .nestedScroll(absorbWheelOverscroll),
-                        ) {
+                            // Left Column: Start/End Live Previews + Summary + Playhead + Quick Lengths
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                                    .weight(0.95f)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (showHours) {
-                                        WheelUnitLabel(
-                                            text = stringResource(R.string.trim_wheel_unit_hr),
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Spacer(modifier = Modifier.width(sepWidth))
-                                    }
-                                    WheelUnitLabel(
-                                        text = stringResource(R.string.trim_wheel_unit_min),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(modifier = Modifier.width(sepWidth))
-                                    WheelUnitLabel(
-                                        text = stringResource(R.string.trim_wheel_unit_sec),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(modifier = Modifier.width(sepWidth))
-                                    WheelUnitLabel(
-                                        text = stringResource(R.string.trim_wheel_unit_ms),
-                                        modifier = Modifier.weight(1.15f),
-                                    )
-                                }
+                                WheelPreviewCardsRow(
+                                    startTimeLabel = startTimeLabel,
+                                    endTimeLabel = endTimeLabel,
+                                    startFrameBitmap = startFrameBitmap,
+                                    endFrameBitmap = endFrameBitmap,
+                                    activeTarget = activeTarget,
+                                    cardHeight = layoutSpec.frameCardHeightDp.dp,
+                                    onSelectTarget = { activeTarget = it },
+                                )
 
-                                Spacer(modifier = Modifier.height(2.dp))
+                                WheelClipSummaryPill(
+                                    selectedClipMs = selectedClipMs,
+                                    projectedOutputMs = projectedOutputMs,
+                                )
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(WHEEL_TOTAL_HEIGHT),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    // Centered Strawberry Blush Selection Highlight Band
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(WHEEL_ITEM_HEIGHT + 2.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f))
-                                            .border(
-                                                width = 1.5.dp,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                                shape = RoundedCornerShape(16.dp),
-                                            ),
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (showHours) {
-                                            AlarmWheelColumn(
-                                                value = components.hours,
-                                                maxValue = maxH,
-                                                syncKey = activeTarget,
-                                                digitFontSize = digitFontSize,
-                                                nestedScrollBlocker = absorbWheelOverscroll,
-                                                labelForAccessibility = stringResource(R.string.trim_wheel_unit_hr),
-                                                valueFormatter = { "%02d".format(it) },
-                                                onValueChanged = { newH -> updateActiveComponent(hours = newH) },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("wheel_column_hours"),
+                                WheelUseCurrentFrameButton(
+                                    clampedPlayheadMs = clampedPlayheadMs,
+                                    showHours = showHours,
+                                    onClick = {
+                                        val (nextStart, nextEnd) = if (activeTarget == TrimBoundTarget.START) {
+                                            TrimTimeWheelHelper.updateStartMs(
+                                                newStartMs = clampedPlayheadMs,
+                                                currentStartMs = draftStartMs,
+                                                currentEndMs = draftEndMs,
+                                                totalDurationMs = safeTotalMs,
                                             )
-                                            WheelSeparator(symbol = ":", widthDp = sepWidth)
+                                        } else {
+                                            TrimTimeWheelHelper.updateEndMs(
+                                                newEndMs = clampedPlayheadMs,
+                                                currentStartMs = draftStartMs,
+                                                currentEndMs = draftEndMs,
+                                                totalDurationMs = safeTotalMs,
+                                            )
                                         }
+                                        draftStartMs = nextStart
+                                        draftEndMs = nextEnd
+                                    },
+                                )
 
-                                        AlarmWheelColumn(
-                                            value = components.minutes,
-                                            maxValue = maxM,
-                                            syncKey = activeTarget,
-                                            digitFontSize = digitFontSize,
-                                            nestedScrollBlocker = absorbWheelOverscroll,
-                                            labelForAccessibility = stringResource(R.string.trim_wheel_unit_min),
-                                            valueFormatter = { "%02d".format(it) },
-                                            onValueChanged = { newM -> updateActiveComponent(minutes = newM) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("wheel_column_minutes"),
+                                WheelQuickLengthSection(
+                                    draftStartMs = draftStartMs,
+                                    draftEndMs = draftEndMs,
+                                    safeTotalMs = safeTotalMs,
+                                    onSelectQuickLength = { lengthMs ->
+                                        val (nextStart, nextEnd) = TrimTimeWheelHelper.applyQuickLength(
+                                            currentStartMs = draftStartMs,
+                                            lengthMs = lengthMs,
+                                            totalDurationMs = safeTotalMs,
                                         )
+                                        draftStartMs = nextStart
+                                        draftEndMs = nextEnd
+                                    },
+                                )
+                            }
 
-                                        WheelSeparator(symbol = ":", widthDp = sepWidth)
+                            // Right Column: Magnetic Spinning Wheel Drum (with ▲/▼ arrows) + Quick Nudge Bar
+                            Column(
+                                modifier = Modifier
+                                    .weight(1.05f)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WheelDrumCard(
+                                    showHours = showHours,
+                                    components = components,
+                                    maxH = maxH,
+                                    maxM = maxM,
+                                    maxS = maxS,
+                                    maxMsStep = maxMsStep,
+                                    activeTarget = activeTarget,
+                                    layoutSpec = layoutSpec,
+                                    absorbWheelOverscroll = absorbWheelOverscroll,
+                                    onUpdateComponent = ::updateActiveComponent,
+                                )
 
-                                        AlarmWheelColumn(
-                                            value = components.seconds,
-                                            maxValue = maxS,
-                                            syncKey = activeTarget,
-                                            digitFontSize = digitFontSize,
-                                            nestedScrollBlocker = absorbWheelOverscroll,
-                                            labelForAccessibility = stringResource(R.string.trim_wheel_unit_sec),
-                                            valueFormatter = { "%02d".format(it) },
-                                            onValueChanged = { newS -> updateActiveComponent(seconds = newS) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("wheel_column_seconds"),
-                                        )
-
-                                        WheelSeparator(symbol = ".", widthDp = sepWidth)
-
-                                        AlarmWheelColumn(
-                                            value = components.millisStepIndex,
-                                            maxValue = maxMsStep,
-                                            syncKey = activeTarget,
-                                            digitFontSize = digitFontSize,
-                                            nestedScrollBlocker = absorbWheelOverscroll,
-                                            labelForAccessibility = stringResource(R.string.trim_wheel_unit_ms),
-                                            valueFormatter = { "%03d".format(it * TrimTimeWheelHelper.MS_STEP) },
-                                            onValueChanged = { newMsIdx -> updateActiveComponent(millisStep = newMsIdx) },
-                                            modifier = Modifier
-                                                .weight(1.15f)
-                                                .testTag("wheel_column_millis"),
-                                        )
-                                    }
-
-                                    // Top cylindrical edge fade scrim
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(WHEEL_ITEM_HEIGHT * 0.85f)
-                                            .align(Alignment.TopCenter)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        drumSurface,
-                                                        drumSurface.copy(alpha = 0.52f),
-                                                        Color.Transparent,
-                                                    ),
-                                                ),
-                                            ),
-                                    )
-
-                                    // Bottom cylindrical edge fade scrim
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(WHEEL_ITEM_HEIGHT * 0.85f)
-                                            .align(Alignment.BottomCenter)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color.Transparent,
-                                                        drumSurface.copy(alpha = 0.52f),
-                                                        drumSurface,
-                                                    ),
-                                                ),
-                                            ),
-                                    )
-                                }
+                                WheelQuickNudgeBar(
+                                    activePositionMs = activePositionMs,
+                                    safeTotalMs = safeTotalMs,
+                                    onNudge = { deltaMs ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        stepActiveByMs(deltaMs)
+                                    },
+                                )
                             }
                         }
-
-                        // Shortcut 1: Use Current Video Frame (Live Playhead Capture)
-                        val clampedPlayheadMs = currentPlayheadMs.coerceIn(0L, safeTotalMs)
-                        FilledTonalButton(
-                            onClick = {
-                                val (nextStart, nextEnd) = if (activeTarget == TrimBoundTarget.START) {
-                                    TrimTimeWheelHelper.updateStartMs(
-                                        newStartMs = clampedPlayheadMs,
-                                        currentStartMs = draftStartMs,
-                                        currentEndMs = draftEndMs,
-                                        totalDurationMs = safeTotalMs,
-                                    )
-                                } else {
-                                    TrimTimeWheelHelper.updateEndMs(
-                                        newEndMs = clampedPlayheadMs,
-                                        currentStartMs = draftStartMs,
-                                        currentEndMs = draftEndMs,
-                                        totalDurationMs = safeTotalMs,
-                                    )
-                                }
-                                draftStartMs = nextStart
-                                draftEndMs = nextEnd
-                            },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    } else {
+                        // Single-column Portrait Phone & Foldable Cover Layout
+                        val horizontalPad = if (layoutSpec.isNarrowViewport) 12.dp else 18.dp
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("wheel_use_current_frame_button"),
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = horizontalPad, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                imageVector = PurrMoIcons.MyLocation,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                            WheelPreviewCardsRow(
+                                startTimeLabel = startTimeLabel,
+                                endTimeLabel = endTimeLabel,
+                                startFrameBitmap = startFrameBitmap,
+                                endFrameBitmap = endFrameBitmap,
+                                activeTarget = activeTarget,
+                                cardHeight = layoutSpec.frameCardHeightDp.dp,
+                                onSelectTarget = { activeTarget = it },
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.trim_wheel_use_current_frame,
-                                    TrimTimeWheelHelper.formatClockTime(
-                                        ms = clampedPlayheadMs,
-                                        forceHours = showHours,
-                                        showMillis = true,
-                                    ),
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
 
-                        // Shortcut 2: Quick Clip Length Chips (10s, 20s, 30s, 1m)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = stringResource(R.string.trim_wheel_quick_lengths),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            WheelClipSummaryPill(
+                                selectedClipMs = selectedClipMs,
+                                projectedOutputMs = projectedOutputMs,
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TrimTimeWheelHelper.QUICK_LENGTH_PRESETS.forEach { preset ->
-                                    val isAvailable = preset.durationMs <= safeTotalMs
-                                    val isSelected = isAvailable && TrimTimeWheelHelper.matchesQuickLength(
-                                        startMs = draftStartMs,
-                                        endMs = draftEndMs,
-                                        presetDurationMs = preset.durationMs,
-                                    )
-                                    Surface(
-                                        onClick = {
-                                            if (isAvailable) {
-                                                val (nextStart, nextEnd) = TrimTimeWheelHelper.applyQuickLength(
-                                                    currentStartMs = draftStartMs,
-                                                    lengthMs = preset.durationMs,
-                                                    totalDurationMs = safeTotalMs,
-                                                )
-                                                draftStartMs = nextStart
-                                                draftEndMs = nextEnd
-                                            }
-                                        },
-                                        enabled = isAvailable,
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = when {
-                                            !isAvailable -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
-                                            isSelected -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.secondaryContainer
-                                        },
-                                        border = if (isSelected) {
-                                            null
-                                        } else {
-                                            BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(
-                                                    alpha = if (isAvailable) 1f else 0.4f,
-                                                ),
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("wheel_quick_length_${preset.label}"),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = preset.label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = when {
-                                                    !isAvailable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                                    isSelected -> MaterialTheme.colorScheme.onPrimary
-                                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                },
-                                            )
-                                        }
+
+                            WheelDrumCard(
+                                showHours = showHours,
+                                components = components,
+                                maxH = maxH,
+                                maxM = maxM,
+                                maxS = maxS,
+                                maxMsStep = maxMsStep,
+                                activeTarget = activeTarget,
+                                layoutSpec = layoutSpec,
+                                absorbWheelOverscroll = absorbWheelOverscroll,
+                                onUpdateComponent = ::updateActiveComponent,
+                            )
+
+                            WheelQuickNudgeBar(
+                                activePositionMs = activePositionMs,
+                                safeTotalMs = safeTotalMs,
+                                onNudge = { deltaMs ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    stepActiveByMs(deltaMs)
+                                },
+                            )
+
+                            WheelUseCurrentFrameButton(
+                                clampedPlayheadMs = clampedPlayheadMs,
+                                showHours = showHours,
+                                onClick = {
+                                    val (nextStart, nextEnd) = if (activeTarget == TrimBoundTarget.START) {
+                                        TrimTimeWheelHelper.updateStartMs(
+                                            newStartMs = clampedPlayheadMs,
+                                            currentStartMs = draftStartMs,
+                                            currentEndMs = draftEndMs,
+                                            totalDurationMs = safeTotalMs,
+                                        )
+                                    } else {
+                                        TrimTimeWheelHelper.updateEndMs(
+                                            newEndMs = clampedPlayheadMs,
+                                            currentStartMs = draftStartMs,
+                                            currentEndMs = draftEndMs,
+                                            totalDurationMs = safeTotalMs,
+                                        )
                                     }
-                                }
-                            }
-                        }
+                                    draftStartMs = nextStart
+                                    draftEndMs = nextEnd
+                                },
+                            )
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                            WheelQuickLengthSection(
+                                draftStartMs = draftStartMs,
+                                draftEndMs = draftEndMs,
+                                safeTotalMs = safeTotalMs,
+                                onSelectQuickLength = { lengthMs ->
+                                    val (nextStart, nextEnd) = TrimTimeWheelHelper.applyQuickLength(
+                                        currentStartMs = draftStartMs,
+                                        lengthMs = lengthMs,
+                                        totalDurationMs = safeTotalMs,
+                                    )
+                                    draftStartMs = nextStart
+                                    draftEndMs = nextEnd
+                                },
+                            )
+
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
                     }
 
-                    // 3. Permanently Pinned Bottom Action Footer (uses Activity's exact navigationBarsPadding)
+                    // 3. Permanently Pinned Adaptive Footer (1-row standard, 2-row on narrow/large-font)
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                     )
-                    Row(
+                    WheelActionFooter(
+                        isTrimmed = isTrimmed,
+                        useCompactFooter = layoutSpec.useCompactFooter,
+                        applyBottomNavInsets = !layoutSpec.isDesktopModal,
+                        onResetFull = {
+                            draftStartMs = 0L
+                            draftEndMs = safeTotalMs
+                        },
+                        onCancel = onDismiss,
+                        onApply = {
+                            onApplyTrim(draftStartMs, draftEndMs)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WheelSheetHeader(
+    safeTotalMs: Long,
+    showHours: Boolean,
+    isNarrow: Boolean,
+    isShort: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = if (isNarrow) 14.dp else 18.dp,
+                end = if (isNarrow) 14.dp else 18.dp,
+                top = if (isShort) 10.dp else 14.dp,
+                bottom = if (isShort) 6.dp else 8.dp,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CatEarBrandMark(size = if (isShort) 22.dp else 26.dp)
+            Text(
+                text = stringResource(R.string.trim_wheel_title),
+                style = if (isNarrow || isShort) {
+                    MaterialTheme.typography.titleMedium
+                } else {
+                    MaterialTheme.typography.titleLarge
+                },
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.trim_wheel_video_length,
+                    TrimTimeWheelHelper.formatClockTime(safeTotalMs, forceHours = showHours),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WheelPreviewCardsRow(
+    startTimeLabel: String,
+    endTimeLabel: String,
+    startFrameBitmap: Bitmap?,
+    endFrameBitmap: Bitmap?,
+    activeTarget: TrimBoundTarget,
+    cardHeight: Dp,
+    onSelectTarget: (TrimBoundTarget) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        WheelFramePreviewCard(
+            label = stringResource(R.string.trim_wheel_tab_start),
+            timeText = startTimeLabel,
+            frameBitmap = startFrameBitmap,
+            selected = activeTarget == TrimBoundTarget.START,
+            cardHeight = cardHeight,
+            contentDesc = stringResource(R.string.cd_wheel_start_frame, startTimeLabel),
+            onClick = { onSelectTarget(TrimBoundTarget.START) },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("wheel_tab_start"),
+        )
+        WheelFramePreviewCard(
+            label = stringResource(R.string.trim_wheel_tab_end),
+            timeText = endTimeLabel,
+            frameBitmap = endFrameBitmap,
+            selected = activeTarget == TrimBoundTarget.END,
+            cardHeight = cardHeight,
+            contentDesc = stringResource(R.string.cd_wheel_end_frame, endTimeLabel),
+            onClick = { onSelectTarget(TrimBoundTarget.END) },
+            modifier = Modifier
+                .weight(1f)
+                .testTag("wheel_tab_end"),
+        )
+    }
+}
+
+@Composable
+private fun WheelClipSummaryPill(
+    selectedClipMs: Long,
+    projectedOutputMs: Long,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wheel_summary_pill"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = PurrMoIcons.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(
+                    R.string.trim_wheel_clip_summary,
+                    TrimTimeWheelHelper.formatCompactSpan(selectedClipMs),
+                    TrimTimeWheelHelper.formatCompactSpan(projectedOutputMs),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WheelDrumCard(
+    showHours: Boolean,
+    components: WheelTimeComponents,
+    maxH: Int,
+    maxM: Int,
+    maxS: Int,
+    maxMsStep: Int,
+    activeTarget: TrimBoundTarget,
+    layoutSpec: WheelLayoutSpec,
+    absorbWheelOverscroll: NestedScrollConnection,
+    onUpdateComponent: (hours: Int?, minutes: Int?, seconds: Int?, millisStep: Int?) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val drumSurface = MaterialTheme.colorScheme.surfaceContainer
+    val itemHeight = layoutSpec.wheelItemHeightDp.dp
+    val totalHeight = layoutSpec.wheelTotalHeightDp.dp
+    val digitFontSize = layoutSpec.digitFontSizeSp.sp
+    val sepWidth = layoutSpec.separatorWidthDp.dp
+    val arrowHeight = layoutSpec.stepperArrowHeightDp.dp
+
+    val hrLabel = stringResource(R.string.trim_wheel_unit_hr)
+    val minLabel = stringResource(R.string.trim_wheel_unit_min)
+    val secLabel = stringResource(R.string.trim_wheel_unit_sec)
+    val msLabel = stringResource(R.string.trim_wheel_unit_ms)
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = drumSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .nestedScroll(absorbWheelOverscroll),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (layoutSpec.isNarrowViewport) 6.dp else 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // Unit labels row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showHours) {
+                    WheelUnitLabel(text = hrLabel, modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.width(sepWidth))
+                }
+                WheelUnitLabel(text = minLabel, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelUnitLabel(text = secLabel, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelUnitLabel(text = msLabel, modifier = Modifier.weight(1.15f))
+            }
+
+            // Per-column ▲ Increase steppers (effortless for mouse, trackpad, D-pad & narrow touch)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showHours) {
+                    WheelColumnStepButton(
+                        isIncrease = true,
+                        enabled = components.hours < maxH,
+                        height = arrowHeight,
+                        contentDescription = stringResource(R.string.cd_wheel_increase_unit, hrLabel),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateComponent((components.hours + 1).coerceAtMost(maxH), null, null, null)
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                draftStartMs = 0L
-                                draftEndMs = safeTotalMs
-                            },
-                            enabled = isTrimmed,
+                            .weight(1f)
+                            .testTag("wheel_inc_hours"),
+                    )
+                    Spacer(modifier = Modifier.width(sepWidth))
+                }
+                WheelColumnStepButton(
+                    isIncrease = true,
+                    enabled = components.minutes < maxM,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_increase_unit, minLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, (components.minutes + 1).coerceAtMost(maxM), null, null)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wheel_inc_minutes"),
+                )
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelColumnStepButton(
+                    isIncrease = true,
+                    enabled = components.seconds < maxS,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_increase_unit, secLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, null, (components.seconds + 1).coerceAtMost(maxS), null)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wheel_inc_seconds"),
+                )
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelColumnStepButton(
+                    isIncrease = true,
+                    enabled = components.millisStepIndex < maxMsStep,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_increase_unit, msLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, null, null, (components.millisStepIndex + 1).coerceAtMost(maxMsStep))
+                    },
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .testTag("wheel_inc_millis"),
+                )
+            }
+
+            // 3-Row Magnetic Cylindrical Wheel Drum
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(totalHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Centered Strawberry Blush Selection Highlight Band
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight + 2.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f))
+                        .border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp),
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showHours) {
+                        AlarmWheelColumn(
+                            value = components.hours,
+                            maxValue = maxH,
+                            syncKey = activeTarget,
+                            itemHeight = itemHeight,
+                            totalHeight = totalHeight,
+                            digitFontSize = digitFontSize,
+                            nestedScrollBlocker = absorbWheelOverscroll,
+                            labelForAccessibility = hrLabel,
+                            valueFormatter = { "%02d".format(it) },
+                            onValueChanged = { newH -> onUpdateComponent(newH, null, null, null) },
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("wheel_reset_full_button"),
-                        ) {
-                            Icon(
-                                imageVector = PurrMoIcons.RestartAlt,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.trim_reset_full),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("wheel_cancel_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.trim_wheel_cancel),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-
-                            Button(
-                                onClick = {
-                                    onApplyTrim(draftStartMs, draftEndMs)
-                                    onDismiss()
-                                },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("wheel_apply_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.trim_wheel_apply),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
+                                .weight(1f)
+                                .testTag("wheel_column_hours"),
+                        )
+                        WheelSeparator(symbol = ":", widthDp = sepWidth, fontSize = digitFontSize)
                     }
+
+                    AlarmWheelColumn(
+                        value = components.minutes,
+                        maxValue = maxM,
+                        syncKey = activeTarget,
+                        itemHeight = itemHeight,
+                        totalHeight = totalHeight,
+                        digitFontSize = digitFontSize,
+                        nestedScrollBlocker = absorbWheelOverscroll,
+                        labelForAccessibility = minLabel,
+                        valueFormatter = { "%02d".format(it) },
+                        onValueChanged = { newM -> onUpdateComponent(null, newM, null, null) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wheel_column_minutes"),
+                    )
+
+                    WheelSeparator(symbol = ":", widthDp = sepWidth, fontSize = digitFontSize)
+
+                    AlarmWheelColumn(
+                        value = components.seconds,
+                        maxValue = maxS,
+                        syncKey = activeTarget,
+                        itemHeight = itemHeight,
+                        totalHeight = totalHeight,
+                        digitFontSize = digitFontSize,
+                        nestedScrollBlocker = absorbWheelOverscroll,
+                        labelForAccessibility = secLabel,
+                        valueFormatter = { "%02d".format(it) },
+                        onValueChanged = { newS -> onUpdateComponent(null, null, newS, null) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wheel_column_seconds"),
+                    )
+
+                    WheelSeparator(symbol = ".", widthDp = sepWidth, fontSize = digitFontSize)
+
+                    AlarmWheelColumn(
+                        value = components.millisStepIndex,
+                        maxValue = maxMsStep,
+                        syncKey = activeTarget,
+                        itemHeight = itemHeight,
+                        totalHeight = totalHeight,
+                        digitFontSize = digitFontSize,
+                        nestedScrollBlocker = absorbWheelOverscroll,
+                        labelForAccessibility = msLabel,
+                        valueFormatter = { "%03d".format(it * TrimTimeWheelHelper.MS_STEP) },
+                        onValueChanged = { newMsIdx -> onUpdateComponent(null, null, null, newMsIdx) },
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .testTag("wheel_column_millis"),
+                    )
+                }
+
+                // Top cylindrical edge fade scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight * 0.82f)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    drumSurface,
+                                    drumSurface.copy(alpha = 0.50f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
+
+                // Bottom cylindrical edge fade scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight * 0.82f)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    drumSurface.copy(alpha = 0.50f),
+                                    drumSurface,
+                                ),
+                            ),
+                        ),
+                )
+            }
+
+            // Per-column ▼ Decrease steppers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showHours) {
+                    WheelColumnStepButton(
+                        isIncrease = false,
+                        enabled = components.hours > 0,
+                        height = arrowHeight,
+                        contentDescription = stringResource(R.string.cd_wheel_decrease_unit, hrLabel),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateComponent((components.hours - 1).coerceAtLeast(0), null, null, null)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wheel_dec_hours"),
+                    )
+                    Spacer(modifier = Modifier.width(sepWidth))
+                }
+                WheelColumnStepButton(
+                    isIncrease = false,
+                    enabled = components.minutes > 0,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_decrease_unit, minLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, (components.minutes - 1).coerceAtLeast(0), null, null)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wheel_dec_minutes"),
+                )
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelColumnStepButton(
+                    isIncrease = false,
+                    enabled = components.seconds > 0,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_decrease_unit, secLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, null, (components.seconds - 1).coerceAtLeast(0), null)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wheel_dec_seconds"),
+                )
+                Spacer(modifier = Modifier.width(sepWidth))
+                WheelColumnStepButton(
+                    isIncrease = false,
+                    enabled = components.millisStepIndex > 0,
+                    height = arrowHeight,
+                    contentDescription = stringResource(R.string.cd_wheel_decrease_unit, msLabel),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUpdateComponent(null, null, null, (components.millisStepIndex - 1).coerceAtLeast(0))
+                    },
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .testTag("wheel_dec_millis"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WheelColumnStepButton(
+    isIncrease: Boolean,
+    enabled: Boolean,
+    height: Dp,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
+        },
+        modifier = modifier
+            .height(height)
+            .handHoverCursor(enabled = enabled),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isIncrease) {
+                    Icons.Rounded.KeyboardArrowUp
+                } else {
+                    Icons.Rounded.KeyboardArrowDown
+                },
+                contentDescription = contentDescription,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                },
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Compact 4-button nudge strip (`-1s`, `-50ms`, `+50ms`, `+1s`) for effortless mouse, trackpad,
+ * and one-tap fine positioning that seamlessly rolls across minute and second boundaries.
+ */
+@Composable
+private fun WheelQuickNudgeBar(
+    activePositionMs: Long,
+    safeTotalMs: Long,
+    onNudge: (Long) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("wheel_quick_nudge_bar"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TrimTimeWheelHelper.QUICK_NUDGE_PRESETS.forEach { preset ->
+            val canNudge = if (preset.deltaMs < 0L) {
+                activePositionMs > 0L
+            } else {
+                activePositionMs < safeTotalMs
+            }
+            val cd = stringResource(R.string.cd_wheel_nudge, preset.label)
+            Surface(
+                onClick = { onNudge(preset.deltaMs) },
+                enabled = canNudge,
+                shape = RoundedCornerShape(14.dp),
+                color = if (canNudge) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (canNudge) 0.85f else 0.35f),
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .handHoverCursor(enabled = canNudge)
+                    .semantics { contentDescription = cd }
+                    .testTag("wheel_nudge_${preset.label}"),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (canNudge) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WheelUseCurrentFrameButton(
+    clampedPlayheadMs: Long,
+    showHours: Boolean,
+    onClick: () -> Unit,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .handHoverCursor()
+            .testTag("wheel_use_current_frame_button"),
+    ) {
+        Icon(
+            imageVector = PurrMoIcons.MyLocation,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = stringResource(
+                R.string.trim_wheel_use_current_frame,
+                TrimTimeWheelHelper.formatClockTime(
+                    ms = clampedPlayheadMs,
+                    forceHours = showHours,
+                    showMillis = true,
+                ),
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun WheelQuickLengthSection(
+    draftStartMs: Long,
+    draftEndMs: Long,
+    safeTotalMs: Long,
+    onSelectQuickLength: (Long) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.trim_wheel_quick_lengths),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TrimTimeWheelHelper.QUICK_LENGTH_PRESETS.forEach { preset ->
+                val isAvailable = preset.durationMs <= safeTotalMs
+                val isSelected = isAvailable && TrimTimeWheelHelper.matchesQuickLength(
+                    startMs = draftStartMs,
+                    endMs = draftEndMs,
+                    presetDurationMs = preset.durationMs,
+                )
+                Surface(
+                    onClick = {
+                        if (isAvailable) onSelectQuickLength(preset.durationMs)
+                    },
+                    enabled = isAvailable,
+                    shape = RoundedCornerShape(16.dp),
+                    color = when {
+                        !isAvailable -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    border = if (isSelected) {
+                        null
+                    } else {
+                        BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(
+                                alpha = if (isAvailable) 1f else 0.4f,
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .handHoverCursor(enabled = isAvailable)
+                        .testTag("wheel_quick_length_${preset.label}"),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = when {
+                                !isAvailable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WheelActionFooter(
+    isTrimmed: Boolean,
+    useCompactFooter: Boolean,
+    applyBottomNavInsets: Boolean,
+    onResetFull: () -> Unit,
+    onCancel: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val navModifier = if (applyBottomNavInsets) Modifier.navigationBarsPadding() else Modifier
+
+    if (useCompactFooter) {
+        // Two-row compact footer for narrow foldable cover screens (<370dp) & large font scales (>=1.3x)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(navModifier)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("wheel_compact_footer"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onResetFull,
+                    enabled = isTrimmed,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .handHoverCursor(enabled = isTrimmed)
+                        .testTag("wheel_reset_full_button"),
+                ) {
+                    Icon(
+                        imageVector = PurrMoIcons.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.trim_reset_full),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .handHoverCursor()
+                        .testTag("wheel_cancel_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.trim_wheel_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onApply,
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .handHoverCursor()
+                    .testTag("wheel_apply_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.trim_wheel_apply),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(navModifier)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = onResetFull,
+                enabled = isTrimmed,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .handHoverCursor(enabled = isTrimmed)
+                    .testTag("wheel_reset_full_button"),
+            ) {
+                Icon(
+                    imageVector = PurrMoIcons.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.trim_reset_full),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .handHoverCursor()
+                        .testTag("wheel_cancel_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.trim_wheel_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Button(
+                    onClick = onApply,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .handHoverCursor()
+                        .testTag("wheel_apply_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.trim_wheel_apply),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -792,6 +1478,7 @@ private fun WheelFramePreviewCard(
     timeText: String,
     frameBitmap: Bitmap?,
     selected: Boolean,
+    cardHeight: Dp,
     contentDesc: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -810,7 +1497,8 @@ private fun WheelFramePreviewCard(
         ),
         shadowElevation = if (selected) 4.dp else 0.dp,
         modifier = modifier
-            .height(94.dp)
+            .height(cardHeight)
+            .handHoverCursor()
             .semantics { contentDescription = contentDesc },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -872,6 +1560,8 @@ private fun WheelFramePreviewCard(
                         } else {
                             Color(0xFFFFEEF4)
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
@@ -909,7 +1599,7 @@ private fun WheelFramePreviewCard(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
                 Text(
                     text = timeText,
@@ -919,7 +1609,9 @@ private fun WheelFramePreviewCard(
                     ),
                     color = Color(0xFFFFEEF4),
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
         }
@@ -933,9 +1625,11 @@ private fun WheelUnitLabel(
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.0.sp),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
         textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
         modifier = modifier,
     )
 }
@@ -944,12 +1638,18 @@ private fun WheelUnitLabel(
 private fun WheelSeparator(
     symbol: String,
     widthDp: Dp,
+    fontSize: TextUnit,
 ) {
     Text(
         text = symbol,
-        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+        ),
         color = MaterialTheme.colorScheme.primary,
         textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier.width(widthDp),
     )
 }
@@ -957,14 +1657,16 @@ private fun WheelSeparator(
 /**
  * Single magnetic 3-row alarm-clock wheel column backed by `LazyColumn` + `rememberSnapFlingBehavior`.
  *
- * Emits [onValueChanged] strictly from genuine user drag/fling or tap interactions — never during
- * initial composition, Start↔End card switches, or quick-length shortcut animations.
+ * Emits [onValueChanged] strictly from genuine user drag/fling, tap, or mouse-wheel interactions —
+ * never during initial composition, Start↔End card switches, or quick-length shortcut animations.
  */
 @Composable
 private fun AlarmWheelColumn(
     value: Int,
     maxValue: Int,
     syncKey: Any,
+    itemHeight: Dp,
+    totalHeight: Dp,
     digitFontSize: TextUnit,
     nestedScrollBlocker: NestedScrollConnection,
     labelForAccessibility: String,
@@ -1031,7 +1733,7 @@ private fun AlarmWheelColumn(
             }
     }
 
-    // Instant snap on Start↔End card switch; smooth glide on external shortcuts (20s, Use current frame, etc.)
+    // Instant snap on Start↔End card switch; smooth glide on external shortcuts, ▲/▼ arrows, & nudges
     var lastSyncKey by remember { mutableStateOf(syncKey) }
     LaunchedEffect(syncKey, clampedValue, safeMax) {
         val targetSwitched = lastSyncKey != syncKey
@@ -1053,10 +1755,22 @@ private fun AlarmWheelColumn(
     LazyColumn(
         state = listState,
         flingBehavior = flingBehavior,
-        contentPadding = PaddingValues(vertical = WHEEL_ITEM_HEIGHT),
+        contentPadding = PaddingValues(vertical = itemHeight),
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .height(WHEEL_TOTAL_HEIGHT)
+            .height(totalHeight)
+            .handHoverCursor()
+            .onMouseWheelStep(key = safeMax) { step ->
+                val nextVal = (latestValue + step).coerceIn(0, safeMax)
+                if (nextVal != latestValue) {
+                    userTouchActive = false
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    latestOnValueChanged(nextVal)
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(nextVal)
+                    }
+                }
+            }
             .nestedScroll(nestedScrollBlocker)
             .semantics { contentDescription = "$labelForAccessibility ${valueFormatter(clampedValue)}" },
     ) {
@@ -1066,7 +1780,7 @@ private fun AlarmWheelColumn(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(WHEEL_ITEM_HEIGHT)
+                    .height(itemHeight)
                     .clickable {
                         if (itemValue != centeredIndex) {
                             userTouchActive = false
@@ -1109,6 +1823,7 @@ private fun AlarmWheelColumn(
                     },
                     textAlign = TextAlign.Center,
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

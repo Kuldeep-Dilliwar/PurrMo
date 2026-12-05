@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.engine.TrimBoundTarget
 import com.example.engine.TrimTimeWheelHelper
+import com.example.ui.input.StudioShortcutResolver
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -73,6 +75,7 @@ fun TrimFilmstripBar(
     onScrubbingChanged: ((Long?) -> Unit)? = null,
     onTrimCommitted: ((Long, Long) -> Unit)? = null,
     onOpenTimeWheel: ((TrimBoundTarget) -> Unit)? = null,
+    onWheelSeekDeltaMs: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val safeTotalMs = totalDurationMs.coerceAtLeast(500L)
@@ -141,7 +144,7 @@ fun TrimFilmstripBar(
             val startEdgePx = insetPx + startFrac * trackUsablePx
             val endEdgePx = insetPx + endFrac * trackUsablePx
 
-            // Filmstrip visual track (completely passive — never steals vertical scroll or taps)
+            // Filmstrip visual track (touch-scroll-safe; supports mouse wheel scrubbing on PC/Waydroid)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -154,7 +157,13 @@ fun TrimFilmstripBar(
                         width = 1.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant,
                         shape = RoundedCornerShape(16.dp),
-                    ),
+                    )
+                    .onMouseWheelStep(
+                        key = "trim_track_$safeTotalMs",
+                        enabled = onWheelSeekDeltaMs != null,
+                    ) { step ->
+                        onWheelSeekDeltaMs?.invoke(step * StudioShortcutResolver.WHEEL_SEEK_STEP_MS)
+                    },
             ) {
                 if (thumbnails.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -217,7 +226,21 @@ fun TrimFilmstripBar(
                     }
                     .width(handleHitWidthDp)
                     .fillMaxHeight()
+                    .handHoverCursor()
                     .semantics { contentDescription = startHandleDesc }
+                    .onMouseWheelStep(key = "trim_start_wheel_$safeTotalMs") { step ->
+                        val maxAllowedStart = (currentEndMs - minSpanMs).coerceAtLeast(0L)
+                        val nextStart = (currentStartMs + step * StudioShortcutResolver.WHEEL_TRIM_HANDLE_STEP_MS)
+                            .coerceIn(0L, maxAllowedStart)
+                        if (nextStart != currentStartMs) {
+                            val commit = currentOnTrimCommitted
+                            if (commit != null) {
+                                commit(nextStart, currentEndMs)
+                            } else {
+                                currentOnTrimChanged(nextStart, currentEndMs)
+                            }
+                        }
+                    }
                     .pointerInput(safeTotalMs, trackUsablePx) {
                         var dragStartMs = 0L
                         var lastStartMs = 0L
@@ -273,7 +296,21 @@ fun TrimFilmstripBar(
                     }
                     .width(handleHitWidthDp)
                     .fillMaxHeight()
+                    .handHoverCursor()
                     .semantics { contentDescription = endHandleDesc }
+                    .onMouseWheelStep(key = "trim_end_wheel_$safeTotalMs") { step ->
+                        val minAllowedEnd = (currentStartMs + minSpanMs).coerceAtMost(safeTotalMs)
+                        val nextEnd = (currentEndMs + step * StudioShortcutResolver.WHEEL_TRIM_HANDLE_STEP_MS)
+                            .coerceIn(minAllowedEnd, safeTotalMs)
+                        if (nextEnd != currentEndMs) {
+                            val commit = currentOnTrimCommitted
+                            if (commit != null) {
+                                commit(currentStartMs, nextEnd)
+                            } else {
+                                currentOnTrimChanged(currentStartMs, nextEnd)
+                            }
+                        }
+                    }
                     .pointerInput(safeTotalMs, trackUsablePx) {
                         var dragEndMs = safeTotalMs
                         var lastEndMs = safeTotalMs
@@ -321,84 +358,104 @@ fun TrimFilmstripBar(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TrimTimePillButton(
-                prefix = "In",
-                timeText = TrimTimeWheelHelper.formatClockTime(
-                    ms = trimStartMs,
-                    forceHours = forceHours,
-                    showMillis = (trimStartMs % 1000L) != 0L,
-                ),
-                highlighted = draggingStart,
-                contentDesc = stringResource(R.string.cd_trim_start_pill),
-                onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.START) },
-                enabled = onOpenTimeWheel != null,
-                modifier = Modifier.testTag("trim_in_time_pill"),
-            )
-
-            if (isTrimmed) {
-                Surface(
-                    onClick = {
-                        currentOnScrubbingChanged?.invoke(null)
-                        val commit = currentOnTrimCommitted
-                        if (commit != null) {
-                            commit(0L, safeTotalMs)
-                        } else {
-                            currentOnTrimChanged(0L, safeTotalMs)
-                        }
-                    },
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("trim_reset_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = PurrMoIcons.RestartAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.trim_reset_full),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    text = stringResource(R.string.trim_drag_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp),
+            PurrTooltipBox(
+                tooltipText = stringResource(R.string.tooltip_trim_in),
+                modifier = Modifier.wrapContentSize(),
+            ) {
+                TrimTimePillButton(
+                    prefix = "In",
+                    timeText = TrimTimeWheelHelper.formatClockTime(
+                        ms = trimStartMs,
+                        forceHours = forceHours,
+                        showMillis = (trimStartMs % 1000L) != 0L,
+                    ),
+                    highlighted = draggingStart,
+                    contentDesc = stringResource(R.string.cd_trim_start_pill),
+                    onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.START) },
+                    enabled = onOpenTimeWheel != null,
+                    modifier = Modifier.testTag("trim_in_time_pill"),
                 )
             }
 
-            TrimTimePillButton(
-                prefix = "Out",
-                timeText = TrimTimeWheelHelper.formatClockTime(
-                    ms = trimEndMs,
-                    forceHours = forceHours,
-                    showMillis = (trimEndMs % 1000L) != 0L,
-                ),
-                highlighted = draggingEnd,
-                contentDesc = stringResource(R.string.cd_trim_end_pill),
-                onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.END) },
-                enabled = onOpenTimeWheel != null,
-                modifier = Modifier.testTag("trim_out_time_pill"),
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isTrimmed) {
+                    Surface(
+                        onClick = {
+                            currentOnScrubbingChanged?.invoke(null)
+                            val commit = currentOnTrimCommitted
+                            if (commit != null) {
+                                commit(0L, safeTotalMs)
+                            } else {
+                                currentOnTrimChanged(0L, safeTotalMs)
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .handHoverCursor()
+                            .testTag("trim_reset_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = PurrMoIcons.RestartAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.trim_reset_full),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            PurrTooltipBox(
+                tooltipText = stringResource(R.string.tooltip_trim_out),
+                modifier = Modifier.wrapContentSize(),
+            ) {
+                TrimTimePillButton(
+                    prefix = "Out",
+                    timeText = TrimTimeWheelHelper.formatClockTime(
+                        ms = trimEndMs,
+                        forceHours = forceHours,
+                        showMillis = (trimEndMs % 1000L) != 0L,
+                    ),
+                    highlighted = draggingEnd,
+                    contentDesc = stringResource(R.string.cd_trim_end_pill),
+                    onClick = { onOpenTimeWheel?.invoke(TrimBoundTarget.END) },
+                    enabled = onOpenTimeWheel != null,
+                    modifier = Modifier.testTag("trim_out_time_pill"),
+                )
+            }
+        }
+
+        if (!isTrimmed) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.trim_drag_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -433,6 +490,7 @@ private fun TrimTimePillButton(
         ),
         modifier = modifier
             .heightIn(min = 48.dp)
+            .handHoverCursor(enabled = enabled)
             .semantics { contentDescription = "$contentDesc ($timeText)" },
     ) {
         Row(
@@ -454,6 +512,8 @@ private fun TrimTimePillButton(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

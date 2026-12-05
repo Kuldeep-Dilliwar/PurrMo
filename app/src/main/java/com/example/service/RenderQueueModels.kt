@@ -30,6 +30,7 @@ data class QueuedRenderJob(
     val smoothnessPreset: SmoothnessPreset,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+    val customTargetFps: Int? = null,
     val engineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
     val gpuThermalMode: GpuThermalMode = GpuThermalMode.SMART_THERMAL,
     val muteAudio: Boolean,
@@ -41,6 +42,13 @@ data class QueuedRenderJob(
 
     val projectedOutputDurationMs: Long
         get() = (trimmedDurationMs / speedPreset.factor).toLong()
+
+    val targetFpsDisplayLabel: String
+        get() = if (targetFpsPreset == TargetFpsPreset.CUSTOM && customTargetFps != null) {
+            "${TargetFpsPreset.clampCustomFps(customTargetFps)} fps"
+        } else {
+            targetFpsPreset.displayName
+        }
 }
 
 data class RenderQueueSnapshot(

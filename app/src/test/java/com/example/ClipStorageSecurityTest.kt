@@ -82,4 +82,42 @@ class ClipStorageSecurityTest {
             ),
         )
     }
+
+    @Test
+    fun `isExternalFilePathAllowed blocks proc sys dev and null-byte bypass paths`() {
+        val privateRoots = listOf(
+            "/data/user/0/com.aistudio.purrmo.ktnpqr",
+        )
+
+        assertFalse(
+            SharedVideoIntentParser.isExternalFilePathAllowed(
+                "/proc/self/fd/3",
+                privateRoots,
+            ),
+        )
+        assertFalse(
+            SharedVideoIntentParser.isExternalFilePathAllowed(
+                "/proc/self/root/data/user/0/com.aistudio.purrmo.ktnpqr/databases/purrmo_clips.db",
+                privateRoots,
+            ),
+        )
+        assertFalse(
+            SharedVideoIntentParser.isExternalFilePathAllowed(
+                "/sys/kernel/debug/something",
+                privateRoots,
+            ),
+        )
+        assertFalse(
+            SharedVideoIntentParser.isExternalFilePathAllowed(
+                "/dev/zero",
+                privateRoots,
+            ),
+        )
+        assertFalse(
+            SharedVideoIntentParser.isExternalFilePathAllowed(
+                "/storage/emulated/0/DCIM/cat.mp4\u0000.txt",
+                privateRoots,
+            ),
+        )
+    }
 }

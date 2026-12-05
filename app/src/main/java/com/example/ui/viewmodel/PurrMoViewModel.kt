@@ -49,6 +49,7 @@ sealed interface RenderState {
         val requestedFps: Int = clip.fps,
         val renderElapsedMs: Long = 0L,
         val averageRenderFps: Float = 0f,
+        val wasAudioDropped: Boolean = false,
     ) : RenderState {
         val wasFpsHardwareCapped: Boolean
             get() = requestedFps > clip.fps
@@ -65,6 +66,8 @@ data class StudioUiState(
     val trimCommitVersion: Long = 0L,
     val speedPreset: SpeedPreset = SpeedPreset.QUARTER,
     val targetFpsPreset: TargetFpsPreset = TargetFpsPreset.MATCH_SOURCE,
+    val customTargetFps: Int = TargetFpsPreset.DEFAULT_CUSTOM_FPS,
+    val deviceDisplayRefreshHz: Int? = null,
     val smoothnessPreset: SmoothnessPreset = SmoothnessPreset.BALANCED,
     val outputQuality: OutputQualityPreset = OutputQualityPreset.ORIGINAL,
     val renderEngineMode: RenderEngineMode = RenderEngineMode.HYBRID_CPU_GPU,
@@ -85,7 +88,10 @@ data class StudioUiState(
         get() = (trimmedDurationMs / speedPreset.factor).toLong()
 
     val resolvedTargetFps: Int
-        get() = targetFpsPreset.resolveTargetFps(sourceFps = sourceVideo?.fps ?: 30)
+        get() = targetFpsPreset.resolveTargetFps(
+            sourceFps = sourceVideo?.fps ?: 30,
+            customTargetFps = customTargetFps,
+        )
 
     val projectedOutputDimensions: Pair<Int, Int>
         get() {
@@ -113,8 +119,14 @@ class PurrMoViewModel(
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private val detectedDisplayHz: Int? = DeviceHardwareInspector.detectDisplayRefreshHz(application)
+
     private val _uiState = MutableStateFlow(
         StudioUiState(
+            customTargetFps = TargetFpsPreset.clampCustomFps(
+                prefs.getInt(KEY_CUSTOM_TARGET_FPS, detectedDisplayHz ?: TargetFpsPreset.DEFAULT_CUSTOM_FPS),
+            ),
+            deviceDisplayRefreshHz = detectedDisplayHz,
             renderEngineMode = RenderEngineMode.fromStorageKey(prefs.getString(KEY_RENDER_ENGINE_MODE, null)),
             gpuThermalMode = GpuThermalMode.fromStorageKey(prefs.getString(KEY_GPU_THERMAL_MODE, null)),
             darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME, false),
@@ -143,16 +155,18 @@ class PurrMoViewModel(
                 _uiState.update { current ->
                     val becameCompleted = serviceState is RenderState.Completed &&
                         current.renderState !is RenderState.Completed
-                    val capNotice = if (becameCompleted && serviceState.wasFpsHardwareCapped) {
-                        getApplication<Application>().getString(
-                            com.example.R.string.fps_hw_capped_notice,
-                            serviceState.requestedFps,
-                            serviceState.clip.fps,
-                            serviceState.clip.width,
-                            serviceState.clip.height,
-                        )
-                    } else {
-                        null
+                    val completionNotice = when {
+                        becameCompleted && serviceState.wasAudioDropped ->
+                            getApplication<Application>().getString(com.example.R.string.audio_dropped_notice)
+                        becameCompleted && serviceState.wasFpsHardwareCapped ->
+                            getApplication<Application>().getString(
+                                com.example.R.string.fps_hw_capped_notice,
+                                serviceState.requestedFps,
+                                serviceState.clip.fps,
+                                serviceState.clip.width,
+                                serviceState.clip.height,
+                            )
+                        else -> null
                     }
                     current.copy(
                         renderState = serviceState,
@@ -162,7 +176,7 @@ class PurrMoViewModel(
                         } else {
                             current.isRenderDialogMinimized
                         },
-                        snackbarMessage = capNotice ?: current.snackbarMessage,
+                        snackbarMessage = completionNotice ?: current.snackbarMessage,
                     )
                 }
             }
@@ -323,6 +337,18 @@ class PurrMoViewModel(
         }
     }
 
+    fun updateCustomTargetFps(fps: Int) {
+        RenderServiceController.resetIfNotRendering()
+        val clamped = TargetFpsPreset.clampCustomFps(fps)
+        prefs.edit().putInt(KEY_CUSTOM_TARGET_FPS, clamped).apply()
+        _uiState.update { current ->
+            current.copy(
+                targetFpsPreset = TargetFpsPreset.CUSTOM,
+                customTargetFps = clamped,
+            )
+        }
+    }
+
     fun selectSmoothnessPreset(preset: SmoothnessPreset) {
         RenderServiceController.resetIfNotRendering()
         _uiState.update { it.copy(smoothnessPreset = preset) }
@@ -386,6 +412,7 @@ class PurrMoViewModel(
                 smoothnessPreset = state.smoothnessPreset,
                 outputQuality = state.outputQuality,
                 targetFpsPreset = state.targetFpsPreset,
+                customTargetFps = if (state.targetFpsPreset == TargetFpsPreset.CUSTOM) state.customTargetFps else null,
                 engineMode = state.renderEngineMode,
                 gpuThermalMode = state.gpuThermalMode,
                 muteAudio = state.muteAudio || !source.hasAudio,
@@ -543,6 +570,7 @@ class PurrMoViewModel(
         private const val KEY_DARK_THEME = "dark_theme_enabled"
         private const val KEY_RENDER_ENGINE_MODE = "render_engine_mode"
         private const val KEY_GPU_THERMAL_MODE = "gpu_thermal_mode"
+        private const val KEY_CUSTOM_TARGET_FPS = "custom_target_fps"
 
         fun provideFactory(
             application: Application,

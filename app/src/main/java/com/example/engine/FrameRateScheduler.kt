@@ -93,10 +93,15 @@ class FrameRateScheduler(
             sourceFps: Int,
             preset: TargetFpsPreset,
             maxHardwareFps: Int,
+            customTargetFps: Int? = null,
         ): Int {
             val safeCap = maxHardwareFps.coerceIn(24, 240)
-            val desired = preset.resolveTargetFps(sourceFps = sourceFps, maxHardwareFps = safeCap)
-            return desired.coerceIn(15, safeCap)
+            val desired = preset.resolveTargetFps(
+                sourceFps = sourceFps,
+                maxHardwareFps = safeCap,
+                customTargetFps = customTargetFps,
+            )
+            return desired.coerceIn(TargetFpsPreset.MIN_CUSTOM_FPS, safeCap)
         }
 
         /**

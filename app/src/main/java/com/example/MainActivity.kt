@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -52,12 +53,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,20 +81,30 @@ import com.example.engine.IncomingVideoRequest
 import com.example.engine.MediaExportHelper
 import com.example.engine.SharedVideoIntentParser
 import com.example.engine.TrimBoundTarget
+import com.example.engine.TrimTimeWheelHelper
 import com.example.service.PurrMoNotifications
 import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.AboutLicensesSheet
 import com.example.ui.components.CatEarBrandMark
+import com.example.ui.components.HardwareInfoBottomSheet
 import com.example.ui.components.PurrMoIcons
+import com.example.ui.components.PurrTooltipBox
 import com.example.ui.components.RenderQueueSheet
 import com.example.ui.components.TrimTimeWheelBottomSheet
+import com.example.ui.components.VideoStageCommand
+import com.example.ui.components.VideoStageCommandEvent
+import com.example.ui.components.handHoverCursor
 import com.example.ui.components.strawberryMilkAtmosphere
+import com.example.ui.components.toShortcutKeyOrNull
+import com.example.ui.input.StudioShortcutAction
+import com.example.ui.input.StudioShortcutResolver
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.PurrMoTheme
 import com.example.ui.viewmodel.PurrMoViewModel
 import com.example.ui.viewmodel.RenderState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class PurrMoDestination {
@@ -167,6 +188,8 @@ class MainActivity : ComponentActivity() {
                 applicationInfo?.dataDir,
                 filesDir?.path,
                 cacheDir?.path,
+                noBackupFilesDir?.path,
+                codeCacheDir?.path,
             )
             val sharedRequest = SharedVideoIntentParser.extractIncomingVideo(intent, privateRoots)
             if (sharedRequest != null) {
@@ -198,17 +221,46 @@ private fun PurrMoAppShell(
     onConsumeOpenQueueSheet: () -> Unit,
     onConsumeSharedVideo: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val rootFocusRequester = remember { FocusRequester() }
+
     var activeTab by rememberSaveable { mutableStateOf(PurrMoDestination.STUDIO) }
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showAboutSheet by rememberSaveable { mutableStateOf(false) }
+    var showHardwareInfoSheet by rememberSaveable { mutableStateOf(false) }
     var wheelPickerTarget by remember(uiState.sourceVideo?.uri) { mutableStateOf<TrimBoundTarget?>(null) }
     var livePlayheadMs by remember(uiState.sourceVideo?.uri) { mutableLongStateOf(0L) }
+    var isTextInputFocused by remember { mutableStateOf(false) }
+    var playerCommandSeq by remember { mutableLongStateOf(0L) }
+    var playerCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
+    var renderShortcutSignal by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    fun dispatchPlayerCommand(command: VideoStageCommand) {
+        playerCommandSeq += 1L
+        playerCommand = VideoStageCommandEvent(id = playerCommandSeq, command = command)
+    }
+
+    val isRenderBlockingDialogOpen = uiState.renderState is RenderState.Rendering && !uiState.isRenderDialogMinimized
+    val hasAnyOverlayOpen = showQueueSheet ||
+        showAboutSheet ||
+        showHardwareInfoSheet ||
+        wheelPickerTarget != null ||
+        isRenderBlockingDialogOpen
+
+    LaunchedEffect(hasAnyOverlayOpen, activeTab) {
+        if (!hasAnyOverlayOpen && !isTextInputFocused) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
 
     LaunchedEffect(notificationClipId) {
         if (notificationClipId != null && notificationClipId > 0L) {
             showQueueSheet = false
+            showHardwareInfoSheet = false
             pendingDetailClipId = notificationClipId
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeNotificationClip()
@@ -218,6 +270,7 @@ private fun PurrMoAppShell(
     LaunchedEffect(openMyClipsRequested) {
         if (openMyClipsRequested) {
             showQueueSheet = false
+            showHardwareInfoSheet = false
             activeTab = PurrMoDestination.MY_CLIPS
             onConsumeOpenMyClips()
         }
@@ -226,6 +279,7 @@ private fun PurrMoAppShell(
     LaunchedEffect(openQueueSheetRequested) {
         if (openQueueSheetRequested) {
             viewModel.minimizeRenderDialog()
+            showHardwareInfoSheet = false
             showQueueSheet = true
             onConsumeOpenQueueSheet()
         }
@@ -235,6 +289,7 @@ private fun PurrMoAppShell(
         val request = incomingSharedVideo
         if (request != null) {
             showQueueSheet = false
+            showHardwareInfoSheet = false
             activeTab = PurrMoDestination.STUDIO
             viewModel.loadSharedVideo(request.uri)
             onConsumeSharedVideo()
@@ -256,9 +311,109 @@ private fun PurrMoAppShell(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .strawberryMilkAtmosphere(),
+            .strawberryMilkAtmosphere()
+            .focusRequester(rootFocusRequester)
+            .focusTarget()
+            .onPreviewKeyEvent { keyEvent ->
+                val action = StudioShortcutResolver.resolveStudioKey(
+                    key = keyEvent.toShortcutKeyOrNull(),
+                    isShiftPressed = keyEvent.isShiftPressed,
+                    isCtrlOrMetaPressed = keyEvent.isCtrlPressed || keyEvent.isMetaPressed,
+                    isTextInputFocused = isTextInputFocused,
+                    isOnStudioTab = activeTab == PurrMoDestination.STUDIO,
+                    hasActiveVideo = uiState.sourceVideo != null,
+                    hasOverlayOpen = hasAnyOverlayOpen,
+                ) ?: return@onPreviewKeyEvent false
+
+                when (action) {
+                    StudioShortcutAction.DISMISS -> {
+                        when {
+                            wheelPickerTarget != null -> wheelPickerTarget = null
+                            showHardwareInfoSheet -> showHardwareInfoSheet = false
+                            showAboutSheet -> showAboutSheet = false
+                            showQueueSheet -> showQueueSheet = false
+                            isTextInputFocused -> focusManager.clearFocus()
+                        }
+                    }
+                    StudioShortcutAction.TOGGLE_PLAY_PAUSE -> {
+                        dispatchPlayerCommand(VideoStageCommand.TogglePlayPause)
+                    }
+                    StudioShortcutAction.SEEK_BACKWARD -> {
+                        dispatchPlayerCommand(
+                            VideoStageCommand.SeekRelative(-StudioShortcutResolver.SEEK_STEP_NORMAL_MS),
+                        )
+                    }
+                    StudioShortcutAction.SEEK_FORWARD -> {
+                        dispatchPlayerCommand(
+                            VideoStageCommand.SeekRelative(StudioShortcutResolver.SEEK_STEP_NORMAL_MS),
+                        )
+                    }
+                    StudioShortcutAction.SEEK_BACKWARD_FINE -> {
+                        dispatchPlayerCommand(
+                            VideoStageCommand.SeekRelative(-StudioShortcutResolver.SEEK_STEP_FINE_MS),
+                        )
+                    }
+                    StudioShortcutAction.SEEK_FORWARD_FINE -> {
+                        dispatchPlayerCommand(
+                            VideoStageCommand.SeekRelative(StudioShortcutResolver.SEEK_STEP_FINE_MS),
+                        )
+                    }
+                    StudioShortcutAction.SET_TRIM_START -> {
+                        val video = uiState.sourceVideo ?: return@onPreviewKeyEvent false
+                        val (nextStart, nextEnd) = TrimTimeWheelHelper.updateStartMs(
+                            newStartMs = livePlayheadMs,
+                            currentStartMs = uiState.trimStartMs,
+                            currentEndMs = uiState.trimEndMs,
+                            totalDurationMs = video.durationMs,
+                        )
+                        viewModel.updateTrimRange(nextStart, nextEnd, isCommitted = true)
+                        val label = TrimTimeWheelHelper.formatClockTime(
+                            ms = nextStart,
+                            forceHours = TrimTimeWheelHelper.shouldShowHours(video.durationMs),
+                            showMillis = true,
+                        )
+                        coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.snackbar_shortcut_trim_in, label),
+                            )
+                        }
+                    }
+                    StudioShortcutAction.SET_TRIM_END -> {
+                        val video = uiState.sourceVideo ?: return@onPreviewKeyEvent false
+                        val (nextStart, nextEnd) = TrimTimeWheelHelper.updateEndMs(
+                            newEndMs = livePlayheadMs,
+                            currentStartMs = uiState.trimStartMs,
+                            currentEndMs = uiState.trimEndMs,
+                            totalDurationMs = video.durationMs,
+                        )
+                        viewModel.updateTrimRange(nextStart, nextEnd, isCommitted = true)
+                        val label = TrimTimeWheelHelper.formatClockTime(
+                            ms = nextEnd,
+                            forceHours = TrimTimeWheelHelper.shouldShowHours(video.durationMs),
+                            showMillis = true,
+                        )
+                        coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.snackbar_shortcut_trim_out, label),
+                            )
+                        }
+                    }
+                    StudioShortcutAction.TOGGLE_MUTE -> {
+                        if (uiState.sourceVideo?.hasAudio == true) {
+                            viewModel.setMuteAudio(!uiState.muteAudio)
+                        }
+                    }
+                    StudioShortcutAction.START_RENDER -> {
+                        renderShortcutSignal += 1L
+                    }
+                }
+                true
+            },
     ) {
         val useNavigationRail = maxWidth >= 600.dp
+        val isCompactLandscape = StudioShortcutResolver.isCompactLandscapeHeight(maxHeight.value.toInt())
 
         Scaffold(
             containerColor = Color.Transparent,
@@ -266,52 +421,81 @@ private fun PurrMoAppShell(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
+                    expandedHeight = if (isCompactLandscape) {
+                        48.dp
+                    } else {
+                        TopAppBarDefaults.TopAppBarExpandedHeight
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                     ),
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CatEarBrandMark(size = 34.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
+                            CatEarBrandMark(size = if (isCompactLandscape) 26.dp else 34.dp)
+                            Spacer(modifier = Modifier.width(if (isCompactLandscape) 8.dp else 10.dp))
                             Column {
                                 Text(
                                     text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = if (isCompactLandscape) {
+                                        MaterialTheme.typography.titleMedium
+                                    } else {
+                                        MaterialTheme.typography.titleLarge
+                                    },
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = stringResource(R.string.tagline_studio),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                if (!isCompactLandscape) {
+                                    Text(
+                                        text = stringResource(R.string.tagline_studio),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = { showAboutSheet = true },
-                            modifier = Modifier.testTag("about_licenses_button"),
+                        PurrTooltipBox(
+                            tooltipText = stringResource(R.string.tooltip_about_licenses),
+                            modifier = Modifier.wrapContentSize(),
                         ) {
-                            Icon(
-                                imageVector = PurrMoIcons.Info,
-                                contentDescription = stringResource(R.string.cd_about_licenses),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                            IconButton(
+                                onClick = { showAboutSheet = true },
+                                modifier = Modifier
+                                    .handHoverCursor()
+                                    .testTag("about_licenses_button"),
+                            ) {
+                                Icon(
+                                    imageVector = PurrMoIcons.Info,
+                                    contentDescription = stringResource(R.string.cd_about_licenses),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = viewModel::toggleDarkTheme,
-                            modifier = Modifier.testTag("toggle_theme_button"),
+                        PurrTooltipBox(
+                            tooltipText = stringResource(R.string.tooltip_toggle_theme),
+                            modifier = Modifier.wrapContentSize(),
                         ) {
-                            Icon(
-                                imageVector = if (uiState.darkThemeEnabled) {
-                                    PurrMoIcons.LightMode
-                                } else {
-                                    PurrMoIcons.DarkMode
-                                },
-                                contentDescription = stringResource(R.string.cd_toggle_theme),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
+                            IconButton(
+                                onClick = viewModel::toggleDarkTheme,
+                                modifier = Modifier
+                                    .handHoverCursor()
+                                    .testTag("toggle_theme_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.darkThemeEnabled) {
+                                        PurrMoIcons.LightMode
+                                    } else {
+                                        PurrMoIcons.DarkMode
+                                    },
+                                    contentDescription = stringResource(R.string.cd_toggle_theme),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     },
                 )
@@ -394,7 +578,9 @@ private fun PurrMoAppShell(
                                     )
                                 },
                                 label = { Text(stringResource(R.string.nav_studio)) },
-                                modifier = Modifier.testTag("nav_studio_rail"),
+                                modifier = Modifier
+                                    .handHoverCursor()
+                                    .testTag("nav_studio_rail"),
                             )
                             NavigationRailItem(
                                 selected = activeTab == PurrMoDestination.MY_CLIPS,
@@ -418,7 +604,9 @@ private fun PurrMoAppShell(
                                     }
                                 },
                                 label = { Text(stringResource(R.string.nav_my_clips)) },
-                                modifier = Modifier.testTag("nav_my_clips_rail"),
+                                modifier = Modifier
+                                    .handHoverCursor()
+                                    .testTag("nav_my_clips_rail"),
                             )
                         }
                     }
@@ -452,6 +640,7 @@ private fun PurrMoAppShell(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp, vertical = 6.dp)
+                                .handHoverCursor()
                                 .clickable { showQueueSheet = true }
                                 .testTag("background_render_banner"),
                         ) {
@@ -527,6 +716,7 @@ private fun PurrMoAppShell(
                                 onPlayheadChanged = { posMs -> livePlayheadMs = posMs },
                                 onSelectSpeed = viewModel::selectSpeedPreset,
                                 onSelectTargetFps = viewModel::selectTargetFps,
+                                onUpdateCustomTargetFps = viewModel::updateCustomTargetFps,
                                 onSelectSmoothness = viewModel::selectSmoothnessPreset,
                                 onSelectRenderEngine = viewModel::selectRenderEngineMode,
                                 onSelectGpuThermalMode = viewModel::selectGpuThermalMode,
@@ -545,6 +735,11 @@ private fun PurrMoAppShell(
                                     pendingDetailClipId = clip.id
                                     activeTab = PurrMoDestination.MY_CLIPS
                                 },
+                                onOpenHardwareInfo = { showHardwareInfoSheet = true },
+                                playerCommand = playerCommand,
+                                onDispatchPlayerCommand = ::dispatchPlayerCommand,
+                                onTextInputFocusChanged = { focused -> isTextInputFocused = focused },
+                                renderShortcutSignal = renderShortcutSignal,
                             )
 
                             PurrMoDestination.MY_CLIPS -> GalleryScreen(
@@ -584,6 +779,18 @@ private fun PurrMoAppShell(
 
         if (showAboutSheet) {
             AboutLicensesSheet(onDismiss = { showAboutSheet = false })
+        }
+
+        val hardwareProfile = uiState.hardwareProfile
+        if (showHardwareInfoSheet && hardwareProfile != null) {
+            val (outW, outH) = uiState.projectedOutputDimensions
+            HardwareInfoBottomSheet(
+                profile = hardwareProfile,
+                outputWidth = outW,
+                outputHeight = outH,
+                currentMaxFps = uiState.currentMaxHardwareFps,
+                onDismiss = { showHardwareInfoSheet = false },
+            )
         }
 
         // Full-screen in-Activity overlay for Purr-cise Time Wheel so it uses MainActivity's

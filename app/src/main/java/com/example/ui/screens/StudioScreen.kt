@@ -22,10 +22,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +55,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,14 +98,19 @@ import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
 import com.example.engine.TrimBoundTarget
-import com.example.ui.components.HardwareInfoBottomSheet
+import com.example.ui.components.CustomFpsSelectorCard
 import com.example.ui.components.HardwareStatusPill
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
+import com.example.ui.components.PurrTooltipBox
 import com.example.ui.components.RenderProgressDialog
 import com.example.ui.components.TrimFilmstripBar
 import com.example.ui.components.VideoPlayerStage
+import com.example.ui.components.VideoStageCommand
+import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.handHoverCursor
+import com.example.ui.input.StudioShortcutResolver
 import com.example.ui.viewmodel.PreviewMode
 import com.example.ui.viewmodel.RenderState
 import com.example.ui.viewmodel.StudioUiState
@@ -120,6 +129,7 @@ fun StudioScreen(
     onPlayheadChanged: (Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
+    onUpdateCustomTargetFps: (Int) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
     onSelectRenderEngine: (RenderEngineMode) -> Unit,
     onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
@@ -135,6 +145,11 @@ fun StudioScreen(
     onSaveToGallery: (SlowMoClipEntity) -> Unit,
     onOpenGalleryTab: () -> Unit,
     onSelectRecentClip: (SlowMoClipEntity) -> Unit,
+    onOpenHardwareInfo: () -> Unit = {},
+    playerCommand: VideoStageCommandEvent? = null,
+    onDispatchPlayerCommand: (VideoStageCommand) -> Unit = {},
+    onTextInputFocusChanged: (Boolean) -> Unit = {},
+    renderShortcutSignal: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -164,6 +179,12 @@ fun StudioScreen(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             onStartRender()
+        }
+    }
+
+    LaunchedEffect(renderShortcutSignal) {
+        if (renderShortcutSignal > 0L && uiState.sourceVideo != null && !uiState.isLoadingVideo) {
+            triggerRenderWithNotificationCheck()
         }
     }
 
@@ -216,6 +237,7 @@ fun StudioScreen(
                 onPlayheadChanged = onPlayheadChanged,
                 onSelectSpeed = onSelectSpeed,
                 onSelectTargetFps = onSelectTargetFps,
+                onUpdateCustomTargetFps = onUpdateCustomTargetFps,
                 onSelectSmoothness = onSelectSmoothness,
                 onSelectRenderEngine = onSelectRenderEngine,
                 onSelectGpuThermalMode = onSelectGpuThermalMode,
@@ -229,6 +251,10 @@ fun StudioScreen(
                 onShareClip = { clip ->
                     MediaExportHelper.shareClip(context, File(clip.filePath), shareTitle)
                 },
+                onOpenHardwareInfo = onOpenHardwareInfo,
+                playerCommand = playerCommand,
+                onDispatchPlayerCommand = onDispatchPlayerCommand,
+                onTextInputFocusChanged = onTextInputFocusChanged,
             )
         }
     }
@@ -244,213 +270,264 @@ private fun StudioZeroStateHero(
     onOpenGalleryTab: () -> Unit,
     onSelectRecentClip: (SlowMoClipEntity) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 640.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        // Editorial Strawberry-Milk Hero Card
-        Card(
-            shape = RoundedCornerShape(30.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(215.dp),
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_purrmo_hero_cat),
-                        contentDescription = stringResource(R.string.cd_hero_illustration),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // Soft bottom fade into card surface
+        val isTwoPaneHero = StudioShortcutResolver.isTwoPaneStudio(
+            availableWidthDp = maxWidth.value.toInt(),
+            availableHeightDp = maxHeight.value.toInt(),
+        )
+        val heroBannerHeight = (maxHeight * 0.32f).coerceIn(145.dp, 215.dp)
+
+        val heroCard: @Composable () -> Unit = {
+            Card(
+                shape = RoundedCornerShape(30.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.65f to Color.Transparent,
-                                    1.0f to MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            ),
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = PurrMoIcons.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.hero_badge_engine),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 18.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.hero_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.hero_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Button(
-                        onClick = onPickVideoClick,
-                        enabled = !isLoadingVideo && !isGeneratingSample,
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(vertical = 15.dp, horizontal = 22.dp),
-                        modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("pick_video_button"),
+                            .height(heroBannerHeight),
                     ) {
-                        if (isLoadingVideo) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = PurrMoIcons.VideoLibrary,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.action_pick_video),
-                            style = MaterialTheme.typography.labelLarge,
+                        Image(
+                            painter = painterResource(id = R.drawable.img_purrmo_hero_cat),
+                            contentDescription = stringResource(R.string.cd_hero_illustration),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.65f to Color.Transparent,
+                                        1.0f to MaterialTheme.colorScheme.surfaceContainerLow,
+                                    ),
+                                ),
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(14.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = PurrMoIcons.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.hero_badge_engine),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    FilledTonalButton(
-                        onClick = onTrySampleClick,
-                        enabled = !isLoadingVideo && !isGeneratingSample,
-                        shape = RoundedCornerShape(50),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("try_sample_clip_button"),
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
                     ) {
-                        if (isGeneratingSample) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                            )
+                        Text(
+                            text = stringResource(R.string.hero_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.hero_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Button(
+                            onClick = onPickVideoClick,
+                            enabled = !isLoadingVideo && !isGeneratingSample,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(vertical = 15.dp, horizontal = 22.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .handHoverCursor(enabled = !isLoadingVideo && !isGeneratingSample)
+                                .testTag("pick_video_button"),
+                        ) {
+                            if (isLoadingVideo) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = PurrMoIcons.VideoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = stringResource(R.string.sample_generating),
+                                text = stringResource(R.string.action_pick_video),
                                 style = MaterialTheme.typography.labelLarge,
                             )
-                        } else {
-                            Icon(
-                                imageVector = PurrMoIcons.Pets,
-                                contentDescription = null,
-                                modifier = Modifier.size(19.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.action_try_sample),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        FilledTonalButton(
+                            onClick = onTrySampleClick,
+                            enabled = !isLoadingVideo && !isGeneratingSample,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .handHoverCursor(enabled = !isLoadingVideo && !isGeneratingSample)
+                                .testTag("try_sample_clip_button"),
+                        ) {
+                            if (isGeneratingSample) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.sample_generating),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = PurrMoIcons.Pets,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.action_try_sample),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Studio Tech Highlights Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            TechFeaturePillCard(
-                icon = PurrMoIcons.SlowMotionVideo,
-                title = "Up to 8× Slower",
-                subtitle = "7 GPU-warped frames per beat",
-                modifier = Modifier.weight(1f),
-            )
-            TechFeaturePillCard(
-                icon = PurrMoIcons.Tune,
-                title = "Optical Flow",
-                subtitle = "Bidirectional RG32F shader",
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Recent PurrMos preview rail
-        if (recentClips.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val highlightsAndRecent: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.hero_recent_header),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    TextButton(
-                        onClick = onOpenGalleryTab,
-                        modifier = Modifier.testTag("hero_view_all_clips_button"),
-                    ) {
-                        Text(text = stringResource(R.string.hero_view_all))
-                    }
-                }
-
-                LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(recentClips.take(6), key = { it.id }) { clip ->
-                        RecentClipCard(
-                            clip = clip,
-                            onClick = { onSelectRecentClip(clip) },
-                        )
+                    TechFeaturePillCard(
+                        icon = PurrMoIcons.SlowMotionVideo,
+                        title = "Up to 8× Slower",
+                        subtitle = "7 GPU-warped frames per beat",
+                        modifier = Modifier.weight(1f),
+                    )
+                    TechFeaturePillCard(
+                        icon = PurrMoIcons.Tune,
+                        title = "15–240 Custom FPS",
+                        subtitle = "Match any screen refresh Hz",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (recentClips.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hero_recent_header),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            TextButton(
+                                onClick = onOpenGalleryTab,
+                                modifier = Modifier
+                                    .handHoverCursor()
+                                    .testTag("hero_view_all_clips_button"),
+                            ) {
+                                Text(text = stringResource(R.string.hero_view_all))
+                            }
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(recentClips.take(6), key = { it.id }) { clip ->
+                                RecentClipCard(
+                                    clip = clip,
+                                    onClick = { onSelectRecentClip(clip) },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        if (isTwoPaneHero) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 1140.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    heroCard()
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    highlightsAndRecent()
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                heroCard()
+                highlightsAndRecent()
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
     }
 }
 
@@ -509,6 +586,7 @@ private fun RecentClipCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .width(142.dp)
+            .handHoverCursor()
             .clickable(onClick = onClick)
             .testTag("recent_clip_card_${clip.id}"),
     ) {
@@ -578,6 +656,7 @@ private fun StudioEditorContent(
     onPlayheadChanged: (Long) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onSelectTargetFps: (TargetFpsPreset) -> Unit,
+    onUpdateCustomTargetFps: (Int) -> Unit,
     onSelectSmoothness: (SmoothnessPreset) -> Unit,
     onSelectRenderEngine: (RenderEngineMode) -> Unit,
     onSelectGpuThermalMode: (GpuThermalMode) -> Unit,
@@ -589,12 +668,15 @@ private fun StudioEditorContent(
     onDismissError: () -> Unit,
     onSaveToGallery: (SlowMoClipEntity) -> Unit,
     onShareClip: (SlowMoClipEntity) -> Unit,
+    onOpenHardwareInfo: () -> Unit,
+    playerCommand: VideoStageCommandEvent?,
+    onDispatchPlayerCommand: (VideoStageCommand) -> Unit,
+    onTextInputFocusChanged: (Boolean) -> Unit,
 ) {
     val video = uiState.sourceVideo ?: return
     val completedState = uiState.renderState as? RenderState.Completed
     val completedClip = completedState?.clip
     val isRendering = uiState.renderState is RenderState.Rendering
-    var showHardwareInfoSheet by remember { mutableStateOf(false) }
     var scrubPreviewMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var userRequestedPlayDuringRender by remember(video.uri, isRendering) { mutableStateOf(false) }
     LaunchedEffect(uiState.trimCommitVersion) {
@@ -622,77 +704,22 @@ private fun StudioEditorContent(
     val (projectedOutW, projectedOutH) = uiState.projectedOutputDimensions
     val currentMaxHwFps = uiState.currentMaxHardwareFps
 
-    if (showHardwareInfoSheet && uiState.hardwareProfile != null) {
-        HardwareInfoBottomSheet(
-            profile = uiState.hardwareProfile,
-            outputWidth = projectedOutW,
-            outputHeight = projectedOutH,
-            currentMaxFps = currentMaxHwFps,
-            onDismiss = { showHardwareInfoSheet = false },
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 660.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        // Editor Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                IconButton(
-                    onClick = onBackToHome,
-                    modifier = Modifier.testTag("editor_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_close),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = video.displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${video.displayWidth}×${video.displayHeight} · ${video.fps} fps",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        val isTwoPane = StudioShortcutResolver.isTwoPaneStudio(
+            availableWidthDp = maxWidth.value.toInt(),
+            availableHeightDp = maxHeight.value.toInt(),
+        )
+        val isCompactLandscape = StudioShortcutResolver.isCompactLandscapeHeight(maxHeight.value.toInt())
+        val showInlineLandscapeMeta = isCompactLandscape && maxWidth >= 460.dp
+        val stageMaxHeight = StudioShortcutResolver
+            .resolveVideoStageMaxHeightDp(maxHeight.value.toInt(), isTwoPane)
+            .dp
+        val stageMinHeight = stageMaxHeight.coerceAtMost(180.dp)
 
-            FilledTonalButton(
-                onClick = onChangeVideo,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.testTag("change_video_button"),
-            ) {
-                Icon(
-                    imageVector = PurrMoIcons.SwapHoriz,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.action_change_video),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-
+        val previewAndResultPane: @Composable () -> Unit = {
         // Inline loading indicator when replacing a clip via Share / Change Video
         AnimatedVisibility(
             visible = uiState.isLoadingVideo,
@@ -772,6 +799,9 @@ private fun StudioEditorContent(
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
+                externalCommand = playerCommand,
+                minStageHeight = stageMinHeight,
+                maxStageHeight = stageMaxHeight,
             )
         } else {
             val previewStageBadge = if (uiState.speedPreset.isFpsBoostOnly) {
@@ -794,7 +824,38 @@ private fun StudioEditorContent(
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
                 onAbsolutePositionChanged = onPlayheadChanged,
+                externalCommand = playerCommand,
+                minStageHeight = stageMinHeight,
+                maxStageHeight = stageMaxHeight,
             )
+        }
+
+        // On wide tablets, PCs, and Waydroid (>= 840dp), pair the Trim Filmstrip directly under
+        // the Video Stage in the left pane so timeline scrubbing stays pinned beside controls.
+        if (isTwoPane) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    TrimFilmstripBar(
+                        thumbnails = video.filmstripThumbnails,
+                        totalDurationMs = video.durationMs,
+                        trimStartMs = uiState.trimStartMs,
+                        trimEndMs = uiState.trimEndMs,
+                        projectedOutputDurationMs = uiState.projectedOutputDurationMs,
+                        onTrimChanged = { startMs, endMs -> onUpdateTrim(startMs, endMs, false) },
+                        onScrubbingChanged = { scrubPos -> scrubPreviewMs = scrubPos },
+                        onTrimCommitted = { startMs, endMs -> onUpdateTrim(startMs, endMs, true) },
+                        onOpenTimeWheel = onOpenTrimWheel,
+                        onWheelSeekDeltaMs = { deltaMs ->
+                            onDispatchPlayerCommand(VideoStageCommand.SeekRelative(deltaMs))
+                        },
+                    )
+                }
+            }
         }
 
         // Celebratory Result Action Card after rendering completes
@@ -946,6 +1007,37 @@ private fun StudioEditorContent(
                                 }
                             }
                         }
+                        if (completedState.wasAudioDropped) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.28f),
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("audio_dropped_notice"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = PurrMoIcons.VolumeOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.audio_dropped_notice),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1020,13 +1112,18 @@ private fun StudioEditorContent(
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onDismissError) {
+                    TextButton(
+                        onClick = onDismissError,
+                        modifier = Modifier.handHoverCursor(),
+                    ) {
                         Text(stringResource(R.string.action_close))
                     }
                 }
             }
         }
+        }
 
+        val controlsAndRenderPane: @Composable () -> Unit = {
         // Full Studio Control Deck Card
         Card(
             shape = RoundedCornerShape(28.dp),
@@ -1040,18 +1137,23 @@ private fun StudioEditorContent(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                // 1. Visual Trim Timeline (drag handles or tap In/Out pills for cute wheel picker)
-                TrimFilmstripBar(
-                    thumbnails = video.filmstripThumbnails,
-                    totalDurationMs = video.durationMs,
-                    trimStartMs = uiState.trimStartMs,
-                    trimEndMs = uiState.trimEndMs,
-                    projectedOutputDurationMs = uiState.projectedOutputDurationMs,
-                    onTrimChanged = { startMs, endMs -> onUpdateTrim(startMs, endMs, false) },
-                    onScrubbingChanged = { scrubPos -> scrubPreviewMs = scrubPos },
-                    onTrimCommitted = { startMs, endMs -> onUpdateTrim(startMs, endMs, true) },
-                    onOpenTimeWheel = onOpenTrimWheel,
-                )
+                // 1. Visual Trim Timeline (shown inline inside the Control Deck on phones/medium)
+                if (!isTwoPane) {
+                    TrimFilmstripBar(
+                        thumbnails = video.filmstripThumbnails,
+                        totalDurationMs = video.durationMs,
+                        trimStartMs = uiState.trimStartMs,
+                        trimEndMs = uiState.trimEndMs,
+                        projectedOutputDurationMs = uiState.projectedOutputDurationMs,
+                        onTrimChanged = { startMs, endMs -> onUpdateTrim(startMs, endMs, false) },
+                        onScrubbingChanged = { scrubPos -> scrubPreviewMs = scrubPos },
+                        onTrimCommitted = { startMs, endMs -> onUpdateTrim(startMs, endMs, true) },
+                        onOpenTimeWheel = onOpenTrimWheel,
+                        onWheelSeekDeltaMs = { deltaMs ->
+                            onDispatchPlayerCommand(VideoStageCommand.SeekRelative(deltaMs))
+                        },
+                    )
+                }
 
                 // 2. Speed & FPS Boost Mode Presets
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1166,11 +1268,14 @@ private fun StudioEditorContent(
                         }
                     }
 
+                    val standardFpsPresets = remember {
+                        TargetFpsPreset.entries.filter { it != TargetFpsPreset.CUSTOM }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        TargetFpsPreset.entries.forEach { preset ->
+                        standardFpsPresets.forEach { preset ->
                             val selected = uiState.targetFpsPreset == preset
                             val cappedAtFps = uiState.hardwareProfile?.let {
                                 DeviceHardwareInspector.cappedFpsForPreset(
@@ -1263,12 +1368,30 @@ private fun StudioEditorContent(
                         }
                     }
 
+                    val customCappedAtFps = uiState.hardwareProfile?.let {
+                        DeviceHardwareInspector.cappedFpsForPreset(
+                            preset = TargetFpsPreset.CUSTOM,
+                            sourceFps = video.fps,
+                            maxHardwareFps = currentMaxHwFps,
+                            customTargetFps = uiState.customTargetFps,
+                        )
+                    }
+                    CustomFpsSelectorCard(
+                        selected = uiState.targetFpsPreset == TargetFpsPreset.CUSTOM,
+                        customFps = uiState.customTargetFps,
+                        deviceDisplayRefreshHz = uiState.deviceDisplayRefreshHz,
+                        cappedAtFps = customCappedAtFps,
+                        onSelectCustom = { onSelectTargetFps(TargetFpsPreset.CUSTOM) },
+                        onUpdateCustomFps = onUpdateCustomTargetFps,
+                        onTextInputFocusChanged = onTextInputFocusChanged,
+                    )
+
                     HardwareStatusPill(
                         profile = uiState.hardwareProfile,
                         outputWidth = projectedOutW,
                         outputHeight = projectedOutH,
                         currentMaxFps = currentMaxHwFps,
-                        onClick = { showHardwareInfoSheet = true },
+                        onClick = onOpenHardwareInfo,
                     )
 
                     if (uiState.speedPreset.isFpsBoostOnly && video.fps >= targetFpsValue) {
@@ -1897,35 +2020,221 @@ private fun StudioEditorContent(
             else ->
                 "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
         }
-        Button(
-            onClick = onStartRender,
-            enabled = !uiState.isLoadingVideo,
-            shape = RoundedCornerShape(50),
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+        PurrTooltipBox(tooltipText = stringResource(R.string.tooltip_render_start)) {
+            Button(
+                onClick = onStartRender,
+                enabled = !uiState.isLoadingVideo,
+                shape = RoundedCornerShape(50),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .handHoverCursor(enabled = !uiState.isLoadingVideo)
+                    .testTag("create_purrmo_button"),
+            ) {
+                Icon(
+                    imageVector = if (isQueueActive) {
+                        PurrMoIcons.PlaylistAdd
+                    } else {
+                        PurrMoIcons.AutoAwesome
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = primaryCtaLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        }
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .testTag("create_purrmo_button"),
+                .widthIn(max = if (isTwoPane) 1280.dp else 660.dp)
+                .fillMaxSize(),
+        ) {
+            StudioEditorHeaderBar(
+                title = video.displayName,
+                metadataSummary = "${video.displayWidth}×${video.displayHeight} · ${video.fps} fps",
+                isCompactLandscape = isCompactLandscape,
+                showInlineLandscapeMeta = showInlineLandscapeMeta,
+                isTwoPane = isTwoPane,
+                onBackToHome = onBackToHome,
+                onChangeVideo = onChangeVideo,
+            )
+
+            if (isTwoPane) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = 20.dp,
+                            vertical = if (isCompactLandscape) 8.dp else 12.dp,
+                        )
+                        .testTag("studio_two_pane_layout"),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.49f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 10.dp else 14.dp),
+                    ) {
+                        previewAndResultPane()
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.51f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 12.dp else 16.dp),
+                    ) {
+                        controlsAndRenderPane()
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    previewAndResultPane()
+                    controlsAndRenderPane()
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioEditorHeaderBar(
+    title: String,
+    metadataSummary: String,
+    isCompactLandscape: Boolean,
+    showInlineLandscapeMeta: Boolean,
+    isTwoPane: Boolean,
+    onBackToHome: () -> Unit,
+    onChangeVideo: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = if (isTwoPane) 20.dp else 14.dp,
+                vertical = if (isCompactLandscape) 2.dp else 6.dp,
+            )
+            .testTag("studio_editor_header_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 8.dp else 10.dp),
+    ) {
+        IconButton(
+            onClick = onBackToHome,
+            modifier = Modifier
+                .handHoverCursor()
+                .testTag("editor_back_button"),
         ) {
             Icon(
-                imageVector = if (isQueueActive) {
-                    PurrMoIcons.PlaylistAdd
-                } else {
-                    PurrMoIcons.AutoAwesome
-                },
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = primaryCtaLabel,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_close),
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        if (showInlineLandscapeMeta) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                ),
+            ) {
+                Text(
+                    text = metadataSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        } else {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = if (isCompactLandscape) {
+                        MaterialTheme.typography.titleMedium
+                    } else {
+                        MaterialTheme.typography.titleLarge
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metadataSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        PurrTooltipBox(
+            tooltipText = stringResource(R.string.tooltip_change_video),
+            modifier = Modifier.wrapContentSize(),
+        ) {
+            FilledTonalButton(
+                onClick = onChangeVideo,
+                shape = CircleShape,
+                contentPadding = PaddingValues(
+                    horizontal = if (isCompactLandscape) 12.dp else 14.dp,
+                    vertical = if (isCompactLandscape) 6.dp else 8.dp,
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .handHoverCursor()
+                    .testTag("change_video_button"),
+            ) {
+                Icon(
+                    imageVector = PurrMoIcons.SwapHoriz,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.action_change_video),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
     }
 }
 
