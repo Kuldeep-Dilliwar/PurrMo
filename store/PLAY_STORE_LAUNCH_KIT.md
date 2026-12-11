@@ -1,0 +1,110 @@
+# PurrMo — Google Play Store Launch Kit
+
+Everything below is audited against Google Play Developer Program policies (Metadata, Permissions Minimization, Data Safety, and Android 15+ Foreground Services) and ready to copy and paste into Google Play Console.
+
+---
+
+## 1. Before You Click "Continue" (Step 1: General Information)
+
+Update the fields shown in your Publish panel to match these exact values:
+
+- **App name:** `PurrMo` *(6 / 30 characters — replace `FlowMotion AI` before continuing)*
+- **Package name:** `com.aistudio.purrmo.ktnpqr` *(permanent once uploaded)*
+- **Release name:** `1.0.0` *(matches `versionName = "1.0.0"`, `versionCode = 1`)*
+- **Default language:** English (United States) — `en-US`
+- **App or game:** App
+- **Pricing:** Free *(set in Play Console Pricing & Distribution — do not put the word "Free" in the app title)*
+- **Category:** Video Players & Editors
+
+---
+
+## 2. Store Listing Copy (Policy-Compliant)
+
+### App Name (6 / 30 chars)
+```text
+PurrMo
+```
+
+### Short Description (74 / 80 chars)
+```text
+Optical-flow slow motion and high-FPS video studio running 100% on-device.
+```
+
+### Full Description (Copy & Paste)
+```text
+PurrMo is an offline, on-device slow-motion and high-FPS video studio for Android. Powered by pure-Kotlin dense optical flow and OpenGL ES 3.0 bidirectional pixel warping, PurrMo synthesizes smooth intermediate frames between beats without cloud uploads, accounts, or watermarks.
+
+KEY FEATURES
+• Slow Motion & High-FPS Boost: Create 0.5x, 0.25x, or 0.125x slow-motion edits, or boost normal 1x playback to 60 fps, 120 fps, 240 fps, or any custom rate from 15 to 240 fps (including one-tap Match Screen Hz).
+• Dual Optical-Flow Render Engines: Switch anytime between Hybrid (CPU + GPU) for cool, cohesive motion or Zero-Copy (GPU) for end-to-end on-GPU SurfaceTexture processing with Smart Thermal or Uncapped pacing.
+• Purr-cise Time Wheel & Trim Filmstrip: Trim highlights with 50ms precision using live Start and End frame previews, quick clip-length chips, and instant looped playback.
+• Multi-Audio & Soft Subtitle Preservation: Keep all embedded audio tracks with language labels and smooth slow-mo audio time-stretching, plus toggleable MP4 soft subtitles converted cleanly from embedded text tracks.
+• Built-in Render Queue & Benchmarks: Queue multiple clips with priority reordering, run renders in the background with live ETA notifications, and inspect each clip's average processing speed (fps), render time, and frame count in My PurrMo Clips.
+• Phone, Tablet & Desktop Ready: Adapts automatically into a side-by-side two-pane studio on tablets, ChromeOS, and Android desktop windows with full keyboard shortcuts and mouse-wheel controls.
+• Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
+```
+
+### Release Notes / What's New (`1.0.0` — 368 / 500 chars)
+```text
+Initial launch of PurrMo 1.0.0:
+• On-device dense optical-flow slow motion (0.5x, 0.25x, 0.125x) and high-FPS boost up to 240 fps + Custom FPS
+• Dual Hybrid (CPU+GPU) and Zero-Copy (GPU) render engines with hardware FPS inspector
+• Purr-cise Time Wheel with live Start/End frame previews
+• Multi-audio & soft subtitle preservation, render queue, and clip benchmark stats
+```
+
+---
+
+## 3. Ready-to-Upload Play Store Graphics
+
+Both graphics are saved in `store/` (outside Android app resources so your APK/AAB stays ~9.6 MB):
+
+| Play Console Slot | File Path | Exact Dimensions | Format |
+| :--- | :--- | :--- | :--- |
+| **App Icon** | `store/play_icon_512x512.png` | `512 × 512 px` | 24-bit PNG (full bleed) |
+| **Feature Graphic** | `store/play_feature_graphic_1024x500.png` | `1024 × 500 px` | 24-bit PNG |
+
+### Screenshots Checklist (Upload 4–6 Screenshots)
+Take clean screenshots directly from PurrMo on your phone and/or Waydroid (16:9 or 9:16):
+1. **Studio Editor** showing a loaded clip, Trim Highlight filmstrip, and Speed/FPS controls.
+2. **Purr-cise Time Wheel** open with live Start & End frame previews.
+3. **Render Complete / Your Phone's Purr Engine** showing hardware acceleration and speed stats.
+4. **My PurrMo Clips** showing clip cards with render speed/time/frame chips and the side-by-side Clip Preview popup.
+5. **Velvet Berry Dark Mode** in wide tablet/landscape two-pane view (great for the Tablet / Chromebook screenshot slots!).
+
+---
+
+## 4. Play Console Policy & Compliance Answers
+
+### Privacy Policy URL
+First push the updated `PRIVACY.md` to your GitHub `main` branch, then paste this URL into Play Console → **App content → Privacy policy**:
+```text
+https://github.com/Kuldeep-Dilliwar/PurrMo/blob/main/PRIVACY.md
+```
+
+### Data Safety Form
+- **Does your app collect or share any of the required user data types?** → **No**
+- **Why this passes immediately:** PurrMo does not declare `INTERNET`, `AD_ID`, or any storage permissions (`READ_MEDIA_VIDEO` / `READ_EXTERNAL_STORAGE`), and includes zero analytics or ad SDKs.
+
+### Foreground Service Permissions (`FOREGROUND_SERVICE_MEDIA_PROCESSING`)
+Play Console will ask why PurrMo declares `FOREGROUND_SERVICE_MEDIA_PROCESSING` (`android:foregroundServiceType="mediaProcessing|shortService"`).
+
+- **Use case selection:** Media transcoding / video rendering & editing initiated by the user.
+- **Copy-paste description for reviewers:**
+  > PurrMo uses a `mediaProcessing` foreground service strictly while actively rendering a user-initiated slow-motion or high-FPS video export on-device via MediaCodec and OpenGL ES 3.0. Rendering can take several seconds to a few minutes depending on clip length and resolution, and a persistent progress notification keeps the user informed with live percentage, elapsed time, and an immediate Cancel action until export finishes.
+- **Demo video for Play Console (15–20 seconds):** Record your screen opening PurrMo → tapping **Try Sample Cat Clip** → tapping **Create PurrMo** → pulling down the Android notification shade to show the live PurrMo rendering progress notification → waiting a few seconds until the finished clip notification appears.
+
+### Other App Content Forms (Quick Checklist)
+- **App access:** All functionality is available without special access (no login required).
+- **Ads:** No, my app does not contain ads.
+- **Content rating (IARC):** Utility / Video Editor → No violence, no user-generated social network, no sharing of personal data → rated **Everyone / PEGI 3**.
+- **Target audience:** **13–15, 16–17, and 18 and over** *(selecting 13+ avoids extra Families Program review overhead while remaining safe for general audiences)*.
+- **News / COVID / Government / Financial / Health apps:** Select **No** to all.
+
+---
+
+## 5. Closed Testing Tip (Personal Play Console Accounts)
+
+If your Play Console developer account was created after November 2023, Google Play requires **12 opted-in testers for 14 continuous days** in Closed Testing before unlocking Production. Your r/AlightMotion community is already excited to try PurrMo! Here's a ready-to-post invite once you create a Google Group or tester link:
+
+> **PurrMo is heading to Google Play!** Google requires 12 closed testers for 14 days before public Play Store launch, so if you'd like automatic Play Store updates instead of sideloading APKs, join our quick closed test here: [Google Group / Opt-In Link]. Just install it and keep it on your phone for 14 days — thank you so much!
