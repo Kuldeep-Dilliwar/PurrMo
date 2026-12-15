@@ -265,7 +265,7 @@ fun HardwareInfoBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(initialCardFocusRequester)
-                    .purrTvReadableCard(RoundedCornerShape(22.dp)),
+                    .purrTvReadableCard(RoundedCornerShape(22.dp), isTopCard = true),
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),

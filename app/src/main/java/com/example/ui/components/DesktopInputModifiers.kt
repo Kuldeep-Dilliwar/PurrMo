@@ -60,11 +60,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -181,6 +183,21 @@ object TvDpadScrollMath {
      * traversal whenever any sheet, time wheel, or blocking modal is visible.
      */
     fun shouldLockBackgroundFocus(hasAnyOverlayOpen: Boolean): Boolean = hasAnyOverlayOpen
+
+    /**
+     * Determines whether an outer popup sheet container should directly scroll on a key press.
+     * Deliberately ignores D-pad Up/Down (returns `0`) so Compose's native directional focus
+     * steps smoothly card-by-card without scrolling to the bottom and yo-yo bouncing back up.
+     * Only hardware keyboard PageUp (`-1`) and PageDown (`+1`) scroll the outer sheet directly.
+     */
+    fun resolveSheetContainerScrollDirection(
+        isPageUp: Boolean,
+        isPageDown: Boolean,
+    ): Int = when {
+        isPageDown -> 1
+        isPageUp -> -1
+        else -> 0
+    }
 }
 
 /**
@@ -221,24 +238,50 @@ fun Modifier.purrFocusRing(
 
 /**
  * Makes a read-only info card (such as Hardware Specs or License component cards) smoothly
- * navigable with a TV remote D-pad and automatically scrolls it into view on focus — while
- * remaining a zero-overhead no-op on touch phones and tablets.
+ * navigable with a TV remote D-pad and automatically scrolls it into view with comfortable
+ * vertical breathing room on focus — while remaining a zero-overhead no-op on touch phones
+ * and tablets.
+ *
+ * Set [isTopCard] to `true` on the first card inside a scrollable sheet so stepping back up to
+ * the top smoothly brings the sheet's title header and version pill back into view as well.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.purrTvReadableCard(
     shape: Shape = RoundedCornerShape(20.dp),
+    isTopCard: Boolean = false,
 ): Modifier = composed {
     val isTv = LocalIsTelevisionMode.current
     if (!isTv) return@composed this
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    val topPaddingPx = remember(density, isTopCard) {
+        with(density) { (if (isTopCard) 120.dp else 56.dp).toPx() }
+    }
+    val bottomPaddingPx = remember(density) {
+        with(density) { 32.dp.toPx() }
+    }
     this
+        .onSizeChanged { cardSize = it }
         .bringIntoViewRequester(bringIntoViewRequester)
         .purrFocusRing(shape = shape, focusedBorderWidth = 2.5.dp, scaleOnFocus = false)
         .onFocusChanged { state ->
             if (state.isFocused) {
                 scope.launch {
-                    runCatching { bringIntoViewRequester.bringIntoView() }
+                    runCatching {
+                        val paddedRect = if (cardSize.width > 0 && cardSize.height > 0) {
+                            Rect(
+                                left = 0f,
+                                top = -topPaddingPx,
+                                right = cardSize.width.toFloat(),
+                                bottom = cardSize.height.toFloat() + bottomPaddingPx,
+                            )
+                        } else {
+                            null
+                        }
+                        bringIntoViewRequester.bringIntoView(paddedRect)
+                    }
                 }
             }
         }

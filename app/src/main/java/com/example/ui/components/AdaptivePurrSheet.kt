@@ -160,18 +160,16 @@ fun AdaptivePurrSheet(
                     .purrModalFocusTrap()
                     .onKeyEvent { keyEvent ->
                         if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        val deltaPx = when (keyEvent.key) {
-                            Key.DirectionDown -> dpadScrollStepPx
-                            Key.DirectionUp -> -dpadScrollStepPx
-                            Key.PageDown -> dpadScrollStepPx * TvDpadScrollMath.PAGE_STEP_MULTIPLIER
-                            Key.PageUp -> -dpadScrollStepPx * TvDpadScrollMath.PAGE_STEP_MULTIPLIER
-                            else -> return@onKeyEvent false
-                        }
+                        val pageDirection = TvDpadScrollMath.resolveSheetContainerScrollDirection(
+                            isPageUp = keyEvent.key == Key.PageUp,
+                            isPageDown = keyEvent.key == Key.PageDown,
+                        )
+                        if (pageDirection == 0) return@onKeyEvent false
                         val nextScroll = TvDpadScrollMath.computeNextScrollPx(
                             currentScrollPx = bodyScrollState.value,
                             maxScrollPx = bodyScrollState.maxValue,
-                            directionDelta = if (deltaPx > 0) 1 else -1,
-                            stepPx = kotlin.math.abs(deltaPx),
+                            directionDelta = pageDirection,
+                            stepPx = dpadScrollStepPx * TvDpadScrollMath.PAGE_STEP_MULTIPLIER,
                         ) ?: return@onKeyEvent false
                         coroutineScope.launch {
                             bodyScrollState.animateScrollTo(nextScroll)

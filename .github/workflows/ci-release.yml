@@ -22,9 +22,9 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "Release tag (e.g., v1.0.3 — required if publishing a release manually)"
+        description: "Release tag (e.g., v1.0.4 — required if publishing a release manually)"
         type: string
-        default: "v1.0.3"
+        default: "v1.0.4"
 
 permissions:
   contents: read

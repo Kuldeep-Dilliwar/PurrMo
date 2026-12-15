@@ -293,4 +293,30 @@ class TvSupportAndPickerTest {
         assertTrue(com.example.ui.components.TvDpadScrollMath.shouldLockBackgroundFocus(true))
         assertTrue(!com.example.ui.components.TvDpadScrollMath.shouldLockBackgroundFocus(false))
     }
+
+    @Test
+    fun tvSheetContainer_neverInterceptsDpadUpDownAndOnlyScrollsOnPageKeys() {
+        // D-pad Up/Down must return 0 so Compose moves focus smoothly card-by-card without yo-yo bouncing
+        assertEquals(
+            0,
+            com.example.ui.components.TvDpadScrollMath.resolveSheetContainerScrollDirection(
+                isPageUp = false,
+                isPageDown = false,
+            ),
+        )
+        assertEquals(
+            -1,
+            com.example.ui.components.TvDpadScrollMath.resolveSheetContainerScrollDirection(
+                isPageUp = true,
+                isPageDown = false,
+            ),
+        )
+        assertEquals(
+            1,
+            com.example.ui.components.TvDpadScrollMath.resolveSheetContainerScrollDirection(
+                isPageUp = false,
+                isPageDown = true,
+            ),
+        )
+    }
 }

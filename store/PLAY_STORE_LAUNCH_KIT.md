@@ -10,7 +10,7 @@ Update the fields shown in your Publish panel to match these exact values:
 
 - **App name:** `PurrMo` *(6 / 30 characters — replace `FlowMotion AI` before continuing)*
 - **Package name:** `com.aistudio.purrmo.ktnpqr` *(permanent once uploaded)*
-- **Release name:** `1.0.3` *(matches `versionName = "1.0.3"`, `versionCode = 4`)*
+- **Release name:** `1.0.4` *(matches `versionName = "1.0.4"`, `versionCode = 5`)*
 - **Default language:** English (United States) — `en-US`
 - **App or game:** App
 - **Pricing:** Free *(set in Play Console Pricing & Distribution — do not put the word "Free" in the app title)*
@@ -44,7 +44,15 @@ KEY FEATURES
 • Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker (with smart TV document-picker fallback) for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
 ```
 
-### Release Notes / What's New (`1.0.3` — 368 / 500 chars)
+### Release Notes / What's New (`1.0.4` — 295 / 500 chars)
+```text
+PurrMo 1.0.4 — Silky Card-by-Card Android TV Popup Scrolling:
+• Fixed bouncing scroll loop inside About & Licenses and Hardware Specs popups on Android TV remotes
+• D-pad ▲/▼ now steps cleanly card-by-card from top to bottom with smooth header reveal
+• Expanded full license texts stay smoothly scrollable
+```
+
+### Previous Release Notes (`1.0.3`)
 ```text
 PurrMo 1.0.3 — Full Android TV Remote Navigation & Popup Scrolling:
 • Fixed Saved Clip Player so TV remotes smoothly navigate Close, Play/Pause, Save, Share, Rename & Delete
@@ -144,10 +152,10 @@ If your Play Console developer account was created after November 2023, Google P
 
 ## 6. Android TV & Google TV Opt-In Checklist (Play Console)
 
-PurrMo `1.0.3` already includes everything Google Play checks inside the `.aab` (`LEANBACK_LAUNCHER`, optional `android.software.leanback`, optional `touchscreen`, multi-density `android:banner`, 100% pure-Kotlin 64-bit / 16 KB page-size compatibility, TV overscan margins, visible D-pad focus rings across every screen & modal, smooth D-pad popup scrolling, TV remote media keys, and crash-proof video picker fallback).
+PurrMo `1.0.4` already includes everything Google Play checks inside the `.aab` (`LEANBACK_LAUNCHER`, optional `android.software.leanback`, optional `touchscreen`, multi-density `android:banner`, 100% pure-Kotlin 64-bit / 16 KB page-size compatibility, TV overscan margins, visible D-pad focus rings across every screen & modal, silky card-by-card TV popup scrolling, TV remote media keys, and crash-proof video picker fallback).
 
 To unlock installs on your **Android TV / Google TV** from the Play Store website and TV Play Store:
-1. **Upload the `1.0.3` AAB** to your release track in Google Play Console.
+1. **Upload the `1.0.4` AAB** to your release track in Google Play Console.
 2. **Update Store Listing → Main store listing:**
    - Ensure the **Full Description** above (which mentions **Android TV**) is saved.
    - Upload **`store/play_tv_banner_1280x720.png`** in the **Android TV banner** slot.
@@ -155,7 +163,7 @@ To unlock installs on your **Android TV / Google TV** from the Play Store websit
 3. **Opt into the Android TV Form Factor:**
    - Go to **Test and release → Setup → Advanced settings → Form factors** tab.
    - Click **+ Add form factor** (or **Add release type**) → select **Android TV**.
-   - Accept the Android TV review policy and publish the TV release track (using the exact same `1.0.3` AAB from your App bundle explorer).
+   - Accept the Android TV review policy and publish the TV release track (using the exact same `1.0.4` AAB from your App bundle explorer).
 4. **Wait for Google Play's Android TV review:** Once approved, the Play Store website (`play.google.com`) will show your TV as compatible so you can click **Install on more devices → your TV** directly!
 
 ---

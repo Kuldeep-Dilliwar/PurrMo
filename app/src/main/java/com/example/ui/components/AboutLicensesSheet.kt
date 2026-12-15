@@ -134,7 +134,7 @@ fun AboutLicensesSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(initialCardFocusRequester)
-                    .purrTvReadableCard(RoundedCornerShape(20.dp)),
+                    .purrTvReadableCard(RoundedCornerShape(20.dp), isTopCard = true),
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
