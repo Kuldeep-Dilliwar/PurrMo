@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -316,6 +317,50 @@ object MediaExportHelper {
         }
 
     /**
+     * Returns true on Android 7–9 (API 24–28), where zero-permission MediaStore `RELATIVE_PATH`
+     * is unavailable so PurrMo uses the system Save As picker (`ACTION_CREATE_DOCUMENT`).
+     */
+    fun shouldUseDocumentSavePicker(sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+        return sdkInt < Build.VERSION_CODES.Q
+    }
+
+    /**
+     * Builds a sanitized `.mp4` filename shared across MediaStore (API 29+) and SAF Save As
+     * (`CreateDocument`, API 24–28) clip exports.
+     */
+    fun buildExportFileName(
+        displayTitle: String,
+        fallbackEpochMs: Long = System.currentTimeMillis(),
+    ): String {
+        val safeTitle = displayTitle
+            .replace(Regex("[^a-zA-Z0-9 _-]"), "")
+            .trim()
+            .ifBlank { "PurrMo_$fallbackEpochMs" }
+        return "$safeTitle.mp4"
+    }
+
+    /**
+     * Copies a rendered PurrMo clip directly into a user-selected `ACTION_CREATE_DOCUMENT` Uri
+     * on Android 7–9 without requiring any broad storage permissions.
+     */
+    suspend fun copyClipToDocumentUri(
+        context: Context,
+        sourceFile: File,
+        destinationUri: Uri,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists() || !sourceFile.isFile) return@withContext false
+        runCatching {
+            context.contentResolver.openOutputStream(destinationUri, "w")?.use { outStream ->
+                FileInputStream(sourceFile).use { inStream ->
+                    inStream.copyTo(outStream, bufferSize = 64 * 1024)
+                }
+                outStream.flush()
+            } ?: return@withContext false
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
      * Saves a rendered MP4 clip to the public Android Gallery (`Movies/PurrMo`) via MediaStore
      * without requiring broad storage permissions.
      */
@@ -326,11 +371,7 @@ object MediaExportHelper {
     ): Boolean = withContext(Dispatchers.IO) {
         if (!sourceFile.exists()) return@withContext false
 
-        val safeTitle = displayTitle
-            .replace(Regex("[^a-zA-Z0-9 _-]"), "")
-            .trim()
-            .ifBlank { "PurrMo_${System.currentTimeMillis()}" }
-        val fileName = "$safeTitle.mp4"
+        val fileName = buildExportFileName(displayTitle)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -364,6 +405,12 @@ object MediaExportHelper {
             val target = File(outDir, fileName)
             runCatching {
                 sourceFile.copyTo(target, overwrite = true)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(target.absolutePath),
+                    arrayOf("video/mp4"),
+                    null,
+                )
                 true
             }.getOrDefault(false)
         }

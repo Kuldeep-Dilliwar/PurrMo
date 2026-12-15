@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -431,20 +434,26 @@ private fun StudioZeroStateHero(
         val highlightsAndRecent: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TechFeaturePillCard(
                         icon = PurrMoIcons.SlowMotionVideo,
                         title = "Up to 8× Slower",
                         subtitle = "7 GPU-warped frames per beat",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                     TechFeaturePillCard(
                         icon = PurrMoIcons.Tune,
                         title = "15–240 Custom FPS",
                         subtitle = "Match any screen refresh Hz",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
 
@@ -647,6 +656,7 @@ private fun RecentClipCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudioEditorContent(
     uiState: StudioUiState,
@@ -769,7 +779,12 @@ private fun StudioEditorContent(
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     modifier = Modifier.testTag("preview_original_tab"),
                 ) {
-                    Text(stringResource(R.string.preview_tab_original))
+                    Text(
+                        text = stringResource(R.string.preview_tab_original),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 SegmentedButton(
                     selected = uiState.previewMode == PreviewMode.PURRMO,
@@ -777,7 +792,12 @@ private fun StudioEditorContent(
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     modifier = Modifier.testTag("preview_purrmo_tab"),
                 ) {
-                    Text(stringResource(R.string.preview_tab_purrmo))
+                    Text(
+                        text = stringResource(R.string.preview_tab_purrmo),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -786,9 +806,9 @@ private fun StudioEditorContent(
         if (completedClip != null && uiState.previewMode == PreviewMode.PURRMO) {
             val donePreset = SpeedPreset.fromFactor(completedClip.speedFactor)
             val resultStageBadge = if (donePreset.isFpsBoostOnly) {
-                "PurrMo ${completedClip.fps}fps Boost · GLES 3.0"
+                "PurrMo ${completedClip.fps}fps · GLES"
             } else {
-                "PurrMo ${donePreset.label} · ${completedClip.fps}fps · GLES 3.0"
+                "PurrMo ${donePreset.label} · ${completedClip.fps}fps"
             }
             VideoPlayerStage(
                 videoUri = Uri.fromFile(File(completedClip.filePath)),
@@ -906,11 +926,11 @@ private fun StudioEditorContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         )
-                        // Output Resolution & Render Speed Stats Badges
-                        Row(
+                        // Output Resolution & Render Speed Stats Badges (wraps cleanly on narrow screens)
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Surface(
                                 shape = CircleShape,
@@ -2154,6 +2174,7 @@ private fun StudioEditorHeaderBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.action_close),
+                tint = MaterialTheme.colorScheme.onSurface,
             )
         }
 

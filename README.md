@@ -193,7 +193,7 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Release Notes Sync on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **17 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **18 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `ZeroCopyGpuConfigTest`
   - `RenderEngineAndThermalTest`
@@ -206,6 +206,7 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
   - `SharedVideoIntentParserTest`
   - `RenderProgressTrackerTest`
   - `ClipBenchmarkFormatterTest`
+  - `MediaExportRoutingTest`
   - `FrameRateSchedulerTest`
   - `DeviceHardwareInspectorTest`
   - `StudioDesktopInputTest`
@@ -240,7 +241,7 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 17 PurrMo unit test suites
+# Run all 18 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.ZeroCopyGpuConfigTest" \
@@ -254,6 +255,7 @@ gradle :app:testDebugUnitTest \
   --tests "com.example.SharedVideoIntentParserTest" \
   --tests "com.example.RenderProgressTrackerTest" \
   --tests "com.example.ClipBenchmarkFormatterTest" \
+  --tests "com.example.MediaExportRoutingTest" \
   --tests "com.example.FrameRateSchedulerTest" \
   --tests "com.example.DeviceHardwareInspectorTest" \
   --tests "com.example.StudioDesktopInputTest" \

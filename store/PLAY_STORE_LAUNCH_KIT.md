@@ -10,7 +10,7 @@ Update the fields shown in your Publish panel to match these exact values:
 
 - **App name:** `PurrMo` *(6 / 30 characters — replace `FlowMotion AI` before continuing)*
 - **Package name:** `com.aistudio.purrmo.ktnpqr` *(permanent once uploaded)*
-- **Release name:** `1.0.1` *(matches `versionName = "1.0.1"`, `versionCode = 2`)*
+- **Release name:** `1.0.2` *(matches `versionName = "1.0.2"`, `versionCode = 3`)*
 - **Default language:** English (United States) — `en-US`
 - **App or game:** App
 - **Pricing:** Free *(set in Play Console Pricing & Distribution — do not put the word "Free" in the app title)*
@@ -44,7 +44,16 @@ KEY FEATURES
 • Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
 ```
 
-### Release Notes / What's New (`1.0.1` — 369 / 500 chars)
+### Release Notes / What's New (`1.0.2` — 408 / 500 chars)
+```text
+PurrMo 1.0.2 — Multi-Phone UI & Android 7–9 Export Polish:
+• Pinned video player badges strictly to top corners so narrow phones & large fonts never overlap playback
+• Fixed dark-mode editor back arrow contrast & single-line Before/After toggle at large font sizes
+• Wrapped Result Card speed/resolution badges cleanly & matched Home highlight card heights
+• Added zero-permission Save As picker on Android 7–9
+```
+
+### Previous Release Notes (`1.0.1`)
 ```text
 PurrMo 1.0.1 — Android 15 & 16 Edge-to-Edge Polish:
 • Synced status bar & navigation bar icon contrast live when toggling Strawberry Milk Light and Velvet Berry Dark modes

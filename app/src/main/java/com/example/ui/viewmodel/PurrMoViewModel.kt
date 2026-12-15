@@ -522,6 +522,33 @@ class PurrMoViewModel(
         }
     }
 
+    fun saveClipToDocumentUri(clip: SlowMoClipEntity, destinationUri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val saved = MediaExportHelper.copyClipToDocumentUri(
+                context = app,
+                sourceFile = File(clip.filePath),
+                destinationUri = destinationUri,
+            )
+            if (saved) {
+                repository.markSavedToGallery(clip.id)
+                val current = RenderServiceController.renderState.value
+                if (current is RenderState.Completed && current.clip.id == clip.id) {
+                    RenderServiceController.updateState(
+                        current.copy(clip = current.clip.copy(savedToGallery = true)),
+                    )
+                }
+                _uiState.update {
+                    it.copy(snackbarMessage = app.getString(com.example.R.string.toast_saved_device))
+                }
+            } else {
+                _uiState.update {
+                    it.copy(snackbarMessage = app.getString(com.example.R.string.toast_save_failed))
+                }
+            }
+        }
+    }
+
     fun renameClip(id: Long, newTitle: String) {
         viewModelScope.launch {
             val savedTitle = repository.renameClip(id, newTitle) ?: return@launch

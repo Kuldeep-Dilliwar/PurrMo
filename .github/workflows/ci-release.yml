@@ -22,9 +22,9 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "Release tag (e.g., v1.0.1 — required if publishing a release manually)"
+        description: "Release tag (e.g., v1.0.2 — required if publishing a release manually)"
         type: string
-        default: "v1.0.1"
+        default: "v1.0.2"
 
 permissions:
   contents: read
@@ -93,7 +93,7 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 17 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, 4K Audio Remux, Trim Wheel & Playback, Quality, Queue, Share, Progress, Benchmarks, FPS/Audio Sync, Hardware, Desktop Input, Storage Security & Licenses)
+      - name: Run all 18 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, 4K Audio Remux, Trim Wheel & Playback, Quality, Queue, Share, Progress, Benchmarks, Export Routing, FPS/Audio Sync, Hardware, Desktop Input, Storage Security & Licenses)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
@@ -108,6 +108,7 @@ jobs:
           --tests "com.example.SharedVideoIntentParserTest"
           --tests "com.example.RenderProgressTrackerTest"
           --tests "com.example.ClipBenchmarkFormatterTest"
+          --tests "com.example.MediaExportRoutingTest"
           --tests "com.example.FrameRateSchedulerTest"
           --tests "com.example.DeviceHardwareInspectorTest"
           --tests "com.example.StudioDesktopInputTest"

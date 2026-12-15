@@ -5,8 +5,10 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -254,7 +256,32 @@ private fun PurrMoAppShell(
     var playerCommandSeq by remember { mutableLongStateOf(0L) }
     var playerCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
     var renderShortcutSignal by remember { mutableLongStateOf(0L) }
+    var pendingDocumentExportClip by remember { mutableStateOf<com.example.data.SlowMoClipEntity?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4"),
+    ) { destinationUri ->
+        val clipToSave = pendingDocumentExportClip
+        pendingDocumentExportClip = null
+        if (clipToSave != null && destinationUri != null) {
+            viewModel.saveClipToDocumentUri(clipToSave, destinationUri)
+        }
+    }
+
+    fun handleSaveToGallery(clip: com.example.data.SlowMoClipEntity) {
+        if (MediaExportHelper.shouldUseDocumentSavePicker()) {
+            pendingDocumentExportClip = clip
+            runCatching {
+                createDocumentLauncher.launch(MediaExportHelper.buildExportFileName(clip.title))
+            }.onFailure {
+                pendingDocumentExportClip = null
+                viewModel.saveClipToAndroidGallery(clip)
+            }
+        } else {
+            viewModel.saveClipToAndroidGallery(clip)
+        }
+    }
 
     fun dispatchPlayerCommand(command: VideoStageCommand) {
         playerCommandSeq += 1L
@@ -434,6 +461,7 @@ private fun PurrMoAppShell(
 
         Scaffold(
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
@@ -747,7 +775,7 @@ private fun PurrMoAppShell(
                                 onCancelRender = viewModel::cancelRender,
                                 onDismissError = viewModel::dismissRenderError,
                                 onClearVideo = viewModel::clearSourceVideo,
-                                onSaveToGallery = viewModel::saveClipToAndroidGallery,
+                                onSaveToGallery = ::handleSaveToGallery,
                                 onOpenGalleryTab = { activeTab = PurrMoDestination.MY_CLIPS },
                                 onSelectRecentClip = { clip ->
                                     pendingDetailClipId = clip.id
@@ -765,7 +793,7 @@ private fun PurrMoAppShell(
                                 initialSelectedClipId = pendingDetailClipId,
                                 onClearInitialSelectedClip = { pendingDetailClipId = null },
                                 onGoToStudio = { activeTab = PurrMoDestination.STUDIO },
-                                onSaveToGallery = viewModel::saveClipToAndroidGallery,
+                                onSaveToGallery = ::handleSaveToGallery,
                                 onRenameClip = viewModel::renameClip,
                                 onDeleteClip = viewModel::deleteClip,
                             )
