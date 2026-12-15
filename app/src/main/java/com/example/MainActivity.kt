@@ -105,6 +105,7 @@ import com.example.ui.components.VideoStageCommand
 import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.handHoverCursor
 import com.example.ui.components.isAndroidTelevision
+import com.example.ui.components.purrBackgroundFocusLock
 import com.example.ui.components.purrFocusRing
 import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.components.toShortcutKeyOrNull
@@ -485,6 +486,11 @@ private fun PurrMoAppShell(
         val useNavigationRail = maxWidth >= 600.dp
         val isCompactLandscape = StudioShortcutResolver.isCompactLandscapeHeight(maxHeight.value.toInt())
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .purrBackgroundFocusLock(locked = hasAnyOverlayOpen),
+        ) {
         Scaffold(
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -593,7 +599,9 @@ private fun PurrMoAppShell(
                                 )
                             },
                             label = { Text(stringResource(R.string.nav_studio)) },
-                            modifier = Modifier.testTag("nav_studio_tab"),
+                            modifier = Modifier
+                                .purrFocusRing(RoundedCornerShape(16.dp))
+                                .testTag("nav_studio_tab"),
                         )
                         NavigationBarItem(
                             selected = activeTab == PurrMoDestination.MY_CLIPS,
@@ -617,7 +625,9 @@ private fun PurrMoAppShell(
                                 }
                             },
                             label = { Text(stringResource(R.string.nav_my_clips)) },
-                            modifier = Modifier.testTag("nav_my_clips_tab"),
+                            modifier = Modifier
+                                .purrFocusRing(RoundedCornerShape(16.dp))
+                                .testTag("nav_my_clips_tab"),
                         )
                     }
                 }
@@ -834,6 +844,7 @@ private fun PurrMoAppShell(
                     }
                 }
             }
+        }
         }
 
         if (showQueueSheet) {

@@ -95,7 +95,11 @@ import com.example.ui.components.VideoStageCommand
 import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.handHoverCursor
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.example.ui.components.purrFocusRing
+import com.example.ui.components.purrModalFocusTrap
+import com.example.ui.components.purrTvReadableCard
 import com.example.ui.components.toShortcutKeyOrNull
 import com.example.ui.input.ShortcutKey
 import com.example.ui.input.StudioShortcutResolver
@@ -176,13 +180,18 @@ fun GalleryScreen(
                         onDeleteClip(target)
                         clipPendingDelete = null
                     },
-                    modifier = Modifier.testTag("confirm_delete_clip_button"),
+                    modifier = Modifier
+                        .purrFocusRing(CircleShape)
+                        .testTag("confirm_delete_clip_button"),
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { clipPendingDelete = null }) {
+                TextButton(
+                    onClick = { clipPendingDelete = null },
+                    modifier = Modifier.purrFocusRing(CircleShape),
+                ) {
                     Text(stringResource(R.string.dialog_cancel))
                 }
             },
@@ -476,7 +485,10 @@ private fun GalleryClipCard(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.testTag("clip_menu_button_${clip.id}"),
+                        modifier = Modifier
+                            .purrFocusRing(CircleShape)
+                            .handHoverCursor()
+                            .testTag("clip_menu_button_${clip.id}"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
@@ -579,9 +591,12 @@ private fun ClipDetailPlayerDialog(
     var commandSeq by remember { mutableLongStateOf(0L) }
     var stageCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
     val dialogFocusRequester = remember { FocusRequester() }
+    val primaryActionFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(isTelevisionMode) {
-        if (!isTelevisionMode) {
+    LaunchedEffect(clip.id, isTelevisionMode) {
+        if (isTelevisionMode) {
+            runCatching { primaryActionFocusRequester.requestFocus() }
+        } else {
             runCatching { dialogFocusRequester.requestFocus() }
         }
     }
@@ -610,11 +625,9 @@ private fun ClipDetailPlayerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
+                .pointerInput(onDismiss) {
+                    detectTapGestures { onDismiss() }
+                }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -649,6 +662,14 @@ private fun ClipDetailPlayerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .then(
+                                if (!clip.savedToGallery) {
+                                    Modifier.focusRequester(primaryActionFocusRequester)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .purrFocusRing(CircleShape)
                             .handHoverCursor(enabled = !clip.savedToGallery)
                             .testTag("detail_save_gallery_button"),
                     ) {
@@ -672,6 +693,14 @@ private fun ClipDetailPlayerDialog(
                         shape = CircleShape,
                         modifier = Modifier
                             .height(48.dp)
+                            .then(
+                                if (clip.savedToGallery) {
+                                    Modifier.focusRequester(primaryActionFocusRequester)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("detail_share_button"),
                     ) {
@@ -697,6 +726,7 @@ private fun ClipDetailPlayerDialog(
                         onClick = onRenameClick,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("detail_rename_button"),
                     ) {
@@ -708,6 +738,7 @@ private fun ClipDetailPlayerDialog(
                         onClick = onDeleteClick,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("detail_delete_button"),
                     ) {
@@ -736,13 +767,19 @@ private fun ClipDetailPlayerDialog(
                     .widthIn(max = modalMaxWidth)
                     .fillMaxWidth()
                     .heightIn(max = maxDialogHeight)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { /* Absorb taps inside modal card */ },
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* Absorb taps inside modal card */ }
+                    }
+                    .then(
+                        if (!isTelevisionMode) {
+                            Modifier
+                                .focusRequester(dialogFocusRequester)
+                                .focusTarget()
+                        } else {
+                            Modifier
+                        },
                     )
-                    .focusRequester(dialogFocusRequester)
-                    .focusTarget()
+                    .purrModalFocusTrap()
                     .onPreviewKeyEvent { keyEvent ->
                         when (keyEvent.toShortcutKeyOrNull()) {
                             ShortcutKey.ESCAPE -> {
@@ -852,6 +889,7 @@ private fun ClipDetailPlayerDialog(
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
+                                .purrFocusRing(CircleShape)
                                 .handHoverCursor()
                                 .testTag("detail_close_button"),
                         ) {
@@ -947,7 +985,9 @@ private fun ClipRenderBenchmarkCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = modifier.testTag("clip_detail_benchmark_card"),
+        modifier = modifier
+            .purrTvReadableCard(RoundedCornerShape(20.dp))
+            .testTag("clip_detail_benchmark_card"),
     ) {
         Column(
             modifier = Modifier
@@ -1076,6 +1116,7 @@ private fun RenameClipDialog(
                 onClick = { onConfirm(draft.trim()) },
                 enabled = isValid,
                 modifier = Modifier
+                    .purrFocusRing(CircleShape)
                     .handHoverCursor(enabled = isValid)
                     .testTag("confirm_rename_clip_button"),
             ) {
@@ -1085,7 +1126,9 @@ private fun RenameClipDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.handHoverCursor(),
+                modifier = Modifier
+                    .purrFocusRing(CircleShape)
+                    .handHoverCursor(),
             ) {
                 Text(stringResource(R.string.dialog_cancel))
             }

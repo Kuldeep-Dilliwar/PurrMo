@@ -32,11 +32,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -66,8 +69,16 @@ fun RenderProgressDialog(
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isTelevisionMode = LocalIsTelevisionMode.current
+    val primaryFocusRequester = remember { FocusRequester() }
     val batteryUnrestricted = remember(context) {
         BatteryOptimizationHelper.isBatteryUnrestricted(context)
+    }
+
+    LaunchedEffect(isTelevisionMode) {
+        if (isTelevisionMode) {
+            runCatching { primaryFocusRequester.requestFocus() }
+        }
     }
 
     val floatTransition = rememberInfiniteTransition(label = "cat_float")
@@ -108,6 +119,7 @@ fun RenderProgressDialog(
                     .widthIn(max = 460.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight * 0.92f)
+                    .purrModalFocusTrap()
                     .testTag("render_progress_dialog"),
             ) {
                 Column(
@@ -199,6 +211,7 @@ fun RenderProgressDialog(
                                     onClick = { BatteryOptimizationHelper.openBatterySettings(context) },
                                     modifier = Modifier
                                         .align(Alignment.End)
+                                        .purrFocusRing(RoundedCornerShape(50))
                                         .handHoverCursor(),
                                 ) {
                                     Icon(
@@ -224,6 +237,8 @@ fun RenderProgressDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .focusRequester(primaryFocusRequester)
+                            .purrFocusRing(RoundedCornerShape(50))
                             .handHoverCursor()
                             .testTag("run_in_background_button"),
                     ) {
@@ -241,6 +256,7 @@ fun RenderProgressDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .purrFocusRing(RoundedCornerShape(50))
                             .handHoverCursor()
                             .testTag("cancel_render_button"),
                     ) {

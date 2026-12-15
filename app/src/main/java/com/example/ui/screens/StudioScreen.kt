@@ -566,6 +566,7 @@ private fun StudioZeroStateHero(
                             TextButton(
                                 onClick = onOpenGalleryTab,
                                 modifier = Modifier
+                                    .purrFocusRing(CircleShape)
                                     .handHoverCursor()
                                     .testTag("hero_view_all_clips_button"),
                             ) {
@@ -872,7 +873,10 @@ private fun StudioEditorContent(
                     selected = uiState.previewMode == PreviewMode.ORIGINAL,
                     onClick = { onSetPreviewMode(PreviewMode.ORIGINAL) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    modifier = Modifier.testTag("preview_original_tab"),
+                    modifier = Modifier
+                        .purrFocusRing(SegmentedButtonDefaults.itemShape(index = 0, count = 2), scaleOnFocus = false)
+                        .handHoverCursor()
+                        .testTag("preview_original_tab"),
                 ) {
                     Text(
                         text = stringResource(R.string.preview_tab_original),
@@ -885,7 +889,10 @@ private fun StudioEditorContent(
                     selected = uiState.previewMode == PreviewMode.PURRMO,
                     onClick = { onSetPreviewMode(PreviewMode.PURRMO) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    modifier = Modifier.testTag("preview_purrmo_tab"),
+                    modifier = Modifier
+                        .purrFocusRing(SegmentedButtonDefaults.itemShape(index = 1, count = 2), scaleOnFocus = false)
+                        .handHoverCursor()
+                        .testTag("preview_purrmo_tab"),
                 ) {
                     Text(
                         text = stringResource(R.string.preview_tab_purrmo),
@@ -1232,7 +1239,9 @@ private fun StudioEditorContent(
                     )
                     TextButton(
                         onClick = onDismissError,
-                        modifier = Modifier.handHoverCursor(),
+                        modifier = Modifier
+                            .purrFocusRing(CircleShape)
+                            .handHoverCursor(),
                     ) {
                         Text(stringResource(R.string.action_close))
                     }
@@ -1981,6 +1990,8 @@ private fun StudioEditorContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .purrFocusRing(CircleShape)
+                                .handHoverCursor(enabled = video.hasAudio)
                                 .testTag("audio_keep_chip"),
                         )
                         FilterChip(
@@ -2004,6 +2015,8 @@ private fun StudioEditorContent(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .purrFocusRing(CircleShape)
+                                .handHoverCursor()
                                 .testTag("audio_mute_chip"),
                         )
                     }
@@ -2081,6 +2094,8 @@ private fun StudioEditorContent(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
+                                        .purrFocusRing(CircleShape)
+                                        .handHoverCursor()
                                         .testTag("subtitles_keep_chip"),
                                 )
                                 FilterChip(
@@ -2104,6 +2119,8 @@ private fun StudioEditorContent(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
+                                        .purrFocusRing(CircleShape)
+                                        .handHoverCursor()
                                         .testTag("subtitles_off_chip"),
                                 )
                             }

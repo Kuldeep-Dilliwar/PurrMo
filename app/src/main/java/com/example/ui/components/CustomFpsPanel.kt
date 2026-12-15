@@ -131,6 +131,7 @@ fun CustomFpsSelectorCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
+                    .purrFocusRing(RoundedCornerShape(18.dp), scaleOnFocus = false)
                     .handHoverCursor()
                     .testTag("target_fps_custom"),
             ) {
@@ -273,6 +274,7 @@ fun CustomFpsSelectorCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .handHoverCursor()
                                     .testTag("custom_fps_match_screen_button"),
                             ) {
@@ -366,6 +368,7 @@ fun CustomFpsSelectorCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
+                                    .purrFocusRing(RoundedCornerShape(14.dp))
                                     .handHoverCursor()
                                     .testTag("custom_fps_quick_$hz"),
                             ) {
@@ -434,6 +437,7 @@ fun CustomFpsSelectorCard(
                             ),
                             modifier = Modifier
                                 .size(48.dp)
+                                .purrFocusRing(CircleShape)
                                 .handHoverCursor(enabled = canDecrement)
                                 .semantics {
                                     contentDescription = decLabel
@@ -525,6 +529,7 @@ fun CustomFpsSelectorCard(
                             ),
                             modifier = Modifier
                                 .size(48.dp)
+                                .purrFocusRing(CircleShape)
                                 .handHoverCursor(enabled = canIncrement)
                                 .semantics {
                                     contentDescription = incLabel

@@ -43,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,10 +98,13 @@ fun RenderQueueSheet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val doneButtonFocusRequester = remember { FocusRequester() }
+
     AdaptivePurrSheet(
         onDismiss = onDismiss,
         sheetTestTag = "render_queue_sheet",
         maxDesktopWidth = 600.dp,
+        initialFocusRequester = doneButtonFocusRequester,
         footer = {
             Box(
                 modifier = Modifier
@@ -112,6 +117,8 @@ fun RenderQueueSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .focusRequester(doneButtonFocusRequester)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("render_queue_close_button"),
                 ) {
@@ -176,6 +183,7 @@ fun RenderQueueSheet(
                     TextButton(
                         onClick = onCancelAll,
                         modifier = Modifier
+                            .purrFocusRing(RoundedCornerShape(50))
                             .handHoverCursor()
                             .testTag("queue_cancel_all_button"),
                     ) {
@@ -228,6 +236,7 @@ fun RenderQueueSheet(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .purrFocusRing(RoundedCornerShape(50))
                                 .handHoverCursor()
                                 .testTag("open_battery_settings_button"),
                         ) {
@@ -329,6 +338,7 @@ fun RenderQueueSheet(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .height(48.dp)
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .handHoverCursor()
                                     .testTag("queue_cancel_current_button"),
                             ) {
@@ -353,7 +363,9 @@ fun RenderQueueSheet(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .purrTvReadableCard(RoundedCornerShape(18.dp)),
                 ) {
                     Text(
                         text = stringResource(R.string.queue_empty_next),
@@ -393,6 +405,7 @@ fun RenderQueueSheet(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .purrFocusRing(RoundedCornerShape(18.dp))
                                 .handHoverCursor()
                                 .clickable {
                                     onDismiss()
@@ -521,6 +534,7 @@ private fun QueuedJobRowCard(
                     IconButton(
                         onClick = onBumpToNext,
                         modifier = Modifier
+                            .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("queue_bump_${job.jobId}"),
                     ) {
@@ -535,6 +549,7 @@ private fun QueuedJobRowCard(
                     onClick = onMoveUp,
                     enabled = !isFirst,
                     modifier = Modifier
+                        .purrFocusRing(CircleShape)
                         .handHoverCursor(enabled = !isFirst)
                         .testTag("queue_up_${job.jobId}"),
                 ) {
@@ -547,6 +562,7 @@ private fun QueuedJobRowCard(
                     onClick = onMoveDown,
                     enabled = !isLast,
                     modifier = Modifier
+                        .purrFocusRing(CircleShape)
                         .handHoverCursor(enabled = !isLast)
                         .testTag("queue_down_${job.jobId}"),
                 ) {
@@ -558,6 +574,7 @@ private fun QueuedJobRowCard(
                 IconButton(
                     onClick = onRemove,
                     modifier = Modifier
+                        .purrFocusRing(CircleShape)
                         .handHoverCursor()
                         .testTag("queue_remove_${job.jobId}"),
                 ) {

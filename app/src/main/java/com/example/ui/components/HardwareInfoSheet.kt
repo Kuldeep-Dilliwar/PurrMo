@@ -21,8 +21,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +99,7 @@ fun HardwareStatusPill(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .purrFocusRing(RoundedCornerShape(18.dp))
             .handHoverCursor(enabled = profile != null)
             .testTag("hardware_info_pill"),
     ) {
@@ -166,11 +170,13 @@ fun HardwareInfoBottomSheet(
 ) {
     val activeTier = profile.matchingTierForDimensions(outputWidth, outputHeight)
     val cuteSummary = profile.cuteSummaryForCurrentVideo(outputWidth, outputHeight, currentMaxFps)
+    val initialCardFocusRequester = remember { FocusRequester() }
 
     AdaptivePurrSheet(
         onDismiss = onDismiss,
         sheetTestTag = "hardware_info_sheet",
         maxDesktopWidth = 580.dp,
+        initialFocusRequester = initialCardFocusRequester,
         footer = {
             Box(
                 modifier = Modifier
@@ -183,6 +189,7 @@ fun HardwareInfoBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("hardware_sheet_close_button"),
                 ) {
@@ -255,7 +262,10 @@ fun HardwareInfoBottomSheet(
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                     },
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(initialCardFocusRequester)
+                    .purrTvReadableCard(RoundedCornerShape(22.dp)),
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -345,7 +355,9 @@ fun HardwareInfoBottomSheet(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .purrTvReadableCard(RoundedCornerShape(22.dp)),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         profile.allTiers.forEachIndexed { index, tierCap ->
@@ -368,7 +380,9 @@ fun HardwareInfoBottomSheet(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .purrTvReadableCard(RoundedCornerShape(16.dp)),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -409,7 +423,7 @@ private fun EngineSpecCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
+        modifier = modifier.purrTvReadableCard(RoundedCornerShape(20.dp)),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

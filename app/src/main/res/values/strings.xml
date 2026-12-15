@@ -244,6 +244,8 @@
     <string name="tv_no_share_app_tip">No Share app is installed on this TV. Use Save to Device to keep your PurrMo clip locally!</string>
     <string name="device_no_video_picker_tip">No video picker found on this device. Try Sample Cat Clip, or share a video file into PurrMo!</string>
     <string name="device_no_share_app_tip">No Share app is available on this device. Use Save to Device to keep your PurrMo clip locally!</string>
+    <string name="tv_sheet_scroll_hint">Use ▲ / ▼ on remote to scroll</string>
+    <string name="tv_license_reader_hint">Use ▲ / ▼ on remote to read license text</string>
 
     <!-- Errors -->
     <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>

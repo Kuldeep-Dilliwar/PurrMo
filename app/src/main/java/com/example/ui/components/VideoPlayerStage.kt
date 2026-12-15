@@ -16,7 +16,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -572,6 +574,9 @@ fun VideoPlayerStage(
         val stageAspectRatio = (stageWidthDp.value / resolvedStageHeightDp.value.coerceAtLeast(1f))
             .coerceAtLeast(0.25f)
 
+        val isTelevisionMode = LocalIsTelevisionMode.current
+        val latestTogglePlayPause by androidx.compose.runtime.rememberUpdatedState(::togglePlayPause)
+
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -581,7 +586,17 @@ fun VideoPlayerStage(
                 .clipToBounds()
                 .background(Color(0xFF1F1218))
                 .handHoverCursor()
-                .clickable { togglePlayPause() }
+                .then(
+                    if (isTelevisionMode) {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures {
+                                latestTogglePlayPause()
+                            }
+                        }
+                    } else {
+                        Modifier.clickable { togglePlayPause() }
+                    },
+                )
                 .testTag("video_player_stage"),
         ) {
         // Fit-inside TextureView OR lightweight resting poster frame while hardware decoder is released

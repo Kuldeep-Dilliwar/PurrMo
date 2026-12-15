@@ -9,11 +9,17 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,9 +34,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -39,6 +48,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -131,6 +141,49 @@ fun isAndroidTelevision(context: Context): Boolean {
 val LocalIsTelevisionMode = staticCompositionLocalOf { false }
 
 /**
+ * Pure-Kotlin D-pad vertical scrolling & modal focus-trap math used across Android TV popups
+ * (Hardware Specs, About & Licenses, Render Queue, Clip Player) and verified by JVM unit tests.
+ */
+object TvDpadScrollMath {
+    const val SHEET_STEP_DP: Int = 160
+    const val TEXT_PANEL_STEP_DP: Int = 120
+    const val PAGE_STEP_MULTIPLIER: Int = 3
+
+    /**
+     * Computes the next clamped scroll offset in pixels when the user presses D-pad Up (`-1`) or
+     * D-pad Down (`+1`) inside a scrollable TV popup or long license text reader.
+     *
+     * Returns `null` when already at the requested boundary (or when the container cannot scroll)
+     * so the key event bubbles cleanly and moves D-pad focus to the next button outside the pane.
+     */
+    fun computeNextScrollPx(
+        currentScrollPx: Int,
+        maxScrollPx: Int,
+        directionDelta: Int,
+        stepPx: Int,
+    ): Int? {
+        if (directionDelta == 0 || maxScrollPx <= 0 || stepPx <= 0) return null
+        val safeCurrent = currentScrollPx.coerceIn(0, maxScrollPx)
+        return when {
+            directionDelta > 0 -> {
+                if (safeCurrent >= maxScrollPx) null
+                else (safeCurrent + stepPx).coerceAtMost(maxScrollPx)
+            }
+            else -> {
+                if (safeCurrent <= 0) null
+                else (safeCurrent - stepPx).coerceAtLeast(0)
+            }
+        }
+    }
+
+    /**
+     * Background controls beneath an in-Activity overlay sheet must be excluded from D-pad focus
+     * traversal whenever any sheet, time wheel, or blocking modal is visible.
+     */
+    fun shouldLockBackgroundFocus(hasAnyOverlayOpen: Boolean): Boolean = hasAnyOverlayOpen
+}
+
+/**
  * Draws an unmistakable high-contrast Strawberry Berry focus ring (plus a gentle scale lift on TV)
  * whenever this control receives D-pad or keyboard focus — completely invisible during normal touch.
  * Place BEFORE `.clickable(...)` or directly on a Material 3 `Button` / `IconButton` / `Card`.
@@ -165,6 +218,106 @@ fun Modifier.purrFocusRing(
             isFocused = state.isFocused
         }
 }
+
+/**
+ * Makes a read-only info card (such as Hardware Specs or License component cards) smoothly
+ * navigable with a TV remote D-pad and automatically scrolls it into view on focus — while
+ * remaining a zero-overhead no-op on touch phones and tablets.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.purrTvReadableCard(
+    shape: Shape = RoundedCornerShape(20.dp),
+): Modifier = composed {
+    val isTv = LocalIsTelevisionMode.current
+    if (!isTv) return@composed this
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    this
+        .bringIntoViewRequester(bringIntoViewRequester)
+        .purrFocusRing(shape = shape, focusedBorderWidth = 2.5.dp, scaleOnFocus = false)
+        .onFocusChanged { state ->
+            if (state.isFocused) {
+                scope.launch {
+                    runCatching { bringIntoViewRequester.bringIntoView() }
+                }
+            }
+        }
+        .focusable()
+}
+
+/**
+ * Turns a vertically scrollable long-text viewer (such as expanded GPLv3 / Apache / OFL license
+ * text) into a D-pad-friendly reading viewport: pressing D-pad Up/Down or PageUp/PageDown scrolls
+ * smoothly inside the text and hands focus off cleanly once the top or bottom boundary is reached.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+fun Modifier.purrTvScrollableTextPanel(
+    scrollState: ScrollState,
+    shape: Shape = RoundedCornerShape(14.dp),
+    stepDp: Dp = TvDpadScrollMath.TEXT_PANEL_STEP_DP.dp,
+): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val stepPx = remember(density, stepDp) { with(density) { stepDp.roundToPx() }.coerceAtLeast(1) }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+
+    this
+        .bringIntoViewRequester(bringIntoViewRequester)
+        .purrFocusRing(shape = shape, focusedBorderWidth = 2.5.dp, scaleOnFocus = false)
+        .onFocusChanged { state ->
+            if (state.isFocused) {
+                scope.launch {
+                    runCatching { bringIntoViewRequester.bringIntoView() }
+                }
+            }
+        }
+        .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val deltaStepPx = when (keyEvent.key) {
+                Key.DirectionDown -> stepPx
+                Key.DirectionUp -> -stepPx
+                Key.PageDown -> stepPx * TvDpadScrollMath.PAGE_STEP_MULTIPLIER
+                Key.PageUp -> -stepPx * TvDpadScrollMath.PAGE_STEP_MULTIPLIER
+                else -> return@onPreviewKeyEvent false
+            }
+            val next = TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = scrollState.value,
+                maxScrollPx = scrollState.maxValue,
+                directionDelta = if (deltaStepPx > 0) 1 else -1,
+                stepPx = kotlin.math.abs(deltaStepPx),
+            ) ?: return@onPreviewKeyEvent false
+            scope.launch {
+                scrollState.animateScrollTo(next)
+            }
+            true
+        }
+        .focusable()
+}
+
+/**
+ * Traps D-pad & Tab focus strictly inside an open modal/sheet so directional presses at the edges
+ * never leak onto background controls behind a dimmed scrim.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.purrModalFocusTrap(): Modifier = this
+    .focusProperties {
+        exit = { FocusRequester.Cancel }
+    }
+    .focusGroup()
+
+/**
+ * Prevents D-pad & keyboard focus from entering background screen controls while an in-Activity
+ * overlay sheet or wheel picker is open above them.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.purrBackgroundFocusLock(locked: Boolean): Modifier = this
+    .focusProperties {
+        if (TvDpadScrollMath.shouldLockBackgroundFocus(locked)) {
+            canFocus = false
+            enter = { FocusRequester.Cancel }
+        }
+    }
+    .focusGroup()
 
 /**
  * Applies a pointer hand cursor when hovered with a mouse/trackpad on tablets, ChromeOS,

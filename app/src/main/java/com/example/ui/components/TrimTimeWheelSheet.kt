@@ -281,8 +281,11 @@ fun TrimTimeWheelBottomSheet(
 
     val isTelevisionMode = LocalIsTelevisionMode.current
     val sheetFocusRequester = remember { FocusRequester() }
+    val applyButtonFocusRequester = remember { FocusRequester() }
     LaunchedEffect(isTelevisionMode) {
-        if (!isTelevisionMode) {
+        if (isTelevisionMode) {
+            runCatching { applyButtonFocusRequester.requestFocus() }
+        } else {
             runCatching { sheetFocusRequester.requestFocus() }
         }
     }
@@ -292,8 +295,15 @@ fun TrimTimeWheelBottomSheet(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .focusRequester(sheetFocusRequester)
-            .focusTarget()
+            .then(
+                if (!isTelevisionMode) {
+                    Modifier
+                        .focusRequester(sheetFocusRequester)
+                        .focusTarget()
+                } else {
+                    Modifier
+                },
+            )
             .onPreviewKeyEvent { keyEvent ->
                 val action = StudioShortcutResolver.resolveWheelKey(
                     key = keyEvent.toShortcutKeyOrNull(),
@@ -331,16 +341,14 @@ fun TrimTimeWheelBottomSheet(
             )
         }
 
-        // Dimmed full-screen scrim covering TopAppBar & NavigationBar; tapping outside closes cleanly
+        // Dimmed full-screen scrim covering TopAppBar & NavigationBar; pointer-only dismiss so D-pad never focuses scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x8C1A0B13))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
+                .pointerInput(onDismiss) {
+                    detectTapGestures { onDismiss() }
+                }
                 .testTag("wheel_sheet_scrim"),
         )
 
@@ -398,7 +406,8 @@ fun TrimTimeWheelBottomSheet(
                     .heightIn(max = maxSheetHeight)
                     .pointerInput(Unit) {
                         detectTapGestures { /* Absorb background taps inside the sheet */ }
-                    },
+                    }
+                    .purrModalFocusTrap(),
             ) {
                 Column(
                     modifier = Modifier
@@ -617,6 +626,7 @@ fun TrimTimeWheelBottomSheet(
                         isTrimmed = isTrimmed,
                         useCompactFooter = layoutSpec.useCompactFooter,
                         applyBottomNavInsets = !layoutSpec.isDesktopModal,
+                        applyButtonFocusRequester = applyButtonFocusRequester,
                         onResetFull = {
                             draftStartMs = 0L
                             draftEndMs = safeTotalMs
@@ -1117,6 +1127,7 @@ private fun WheelColumnStepButton(
         },
         modifier = modifier
             .height(height)
+            .purrFocusRing(RoundedCornerShape(12.dp))
             .handHoverCursor(enabled = enabled),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -1177,6 +1188,7 @@ private fun WheelQuickNudgeBar(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .purrFocusRing(RoundedCornerShape(14.dp))
                     .handHoverCursor(enabled = canNudge)
                     .semantics { contentDescription = cd }
                     .testTag("wheel_nudge_${preset.label}"),
@@ -1219,6 +1231,7 @@ private fun WheelUseCurrentFrameButton(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .purrFocusRing(RoundedCornerShape(50))
             .handHoverCursor()
             .testTag("wheel_use_current_frame_button"),
     ) {
@@ -1294,6 +1307,7 @@ private fun WheelQuickLengthSection(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
+                        .purrFocusRing(RoundedCornerShape(16.dp))
                         .handHoverCursor(enabled = isAvailable)
                         .testTag("wheel_quick_length_${preset.label}"),
                 ) {
@@ -1324,6 +1338,7 @@ private fun WheelActionFooter(
     isTrimmed: Boolean,
     useCompactFooter: Boolean,
     applyBottomNavInsets: Boolean,
+    applyButtonFocusRequester: FocusRequester,
     onResetFull: () -> Unit,
     onCancel: () -> Unit,
     onApply: () -> Unit,
@@ -1350,6 +1365,7 @@ private fun WheelActionFooter(
                     enabled = isTrimmed,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor(enabled = isTrimmed)
                         .testTag("wheel_reset_full_button"),
                 ) {
@@ -1371,6 +1387,7 @@ private fun WheelActionFooter(
                     onClick = onCancel,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("wheel_cancel_button"),
                 ) {
@@ -1390,6 +1407,8 @@ private fun WheelActionFooter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .focusRequester(applyButtonFocusRequester)
+                    .purrFocusRing(RoundedCornerShape(50))
                     .handHoverCursor()
                     .testTag("wheel_apply_button"),
             ) {
@@ -1415,6 +1434,7 @@ private fun WheelActionFooter(
                 enabled = isTrimmed,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .purrFocusRing(RoundedCornerShape(50))
                     .handHoverCursor(enabled = isTrimmed)
                     .testTag("wheel_reset_full_button"),
             ) {
@@ -1440,6 +1460,7 @@ private fun WheelActionFooter(
                     onClick = onCancel,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("wheel_cancel_button"),
                 ) {
@@ -1457,6 +1478,8 @@ private fun WheelActionFooter(
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .focusRequester(applyButtonFocusRequester)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("wheel_apply_button"),
                 ) {
@@ -1502,6 +1525,7 @@ private fun WheelFramePreviewCard(
         shadowElevation = if (selected) 4.dp else 0.dp,
         modifier = modifier
             .height(cardHeight)
+            .purrFocusRing(RoundedCornerShape(18.dp))
             .handHoverCursor()
             .semantics { contentDescription = contentDesc },
     ) {

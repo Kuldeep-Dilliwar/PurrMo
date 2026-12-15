@@ -226,4 +226,71 @@ class TvSupportAndPickerTest {
             },
         )
     }
+
+    @Test
+    fun tvDpadScrollMath_stepsSmoothlyAndHandsOffAtTopAndBottomBounds() {
+        // Stepping down from top
+        assertEquals(
+            160,
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 0,
+                maxScrollPx = 400,
+                directionDelta = 1,
+                stepPx = 160,
+            ),
+        )
+        // Clamping cleanly to maxScrollPx near the bottom
+        assertEquals(
+            400,
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 320,
+                maxScrollPx = 400,
+                directionDelta = 1,
+                stepPx = 160,
+            ),
+        )
+        // At bottom boundary -> returns null so D-pad hands off to footer Done/Got It button
+        assertNull(
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 400,
+                maxScrollPx = 400,
+                directionDelta = 1,
+                stepPx = 160,
+            ),
+        )
+        // Stepping up from middle
+        assertEquals(
+            140,
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 300,
+                maxScrollPx = 400,
+                directionDelta = -1,
+                stepPx = 160,
+            ),
+        )
+        // At top boundary -> returns null so D-pad hands off upward
+        assertNull(
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 0,
+                maxScrollPx = 400,
+                directionDelta = -1,
+                stepPx = 160,
+            ),
+        )
+        // Non-scrollable content -> always returns null
+        assertNull(
+            com.example.ui.components.TvDpadScrollMath.computeNextScrollPx(
+                currentScrollPx = 0,
+                maxScrollPx = 0,
+                directionDelta = 1,
+                stepPx = 160,
+            ),
+        )
+    }
+
+    @Test
+    fun tvModalFocusTrap_locksBackgroundOnlyWhileOverlayIsOpen() {
+        assertTrue(com.example.ui.components.TvDpadScrollMath.shouldLockBackgroundFocus(true))
+        assertTrue(!com.example.ui.components.TvDpadScrollMath.shouldLockBackgroundFocus(false))
+    }
 }

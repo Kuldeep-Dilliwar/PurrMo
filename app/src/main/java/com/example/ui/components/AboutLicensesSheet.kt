@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -26,10 +29,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -51,11 +57,13 @@ fun AboutLicensesSheet(
     onDismiss: () -> Unit,
 ) {
     var expandedLicense by rememberSaveable { mutableStateOf<LicenseType?>(null) }
+    val initialCardFocusRequester = remember { FocusRequester() }
 
     AdaptivePurrSheet(
         onDismiss = onDismiss,
         sheetTestTag = "about_licenses_sheet",
         maxDesktopWidth = 620.dp,
+        initialFocusRequester = initialCardFocusRequester,
         footer = {
             Box(
                 modifier = Modifier
@@ -68,6 +76,7 @@ fun AboutLicensesSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .purrFocusRing(RoundedCornerShape(50))
                         .handHoverCursor()
                         .testTag("about_licenses_dismiss_button"),
                 ) {
@@ -122,7 +131,10 @@ fun AboutLicensesSheet(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(initialCardFocusRequester)
+                    .purrTvReadableCard(RoundedCornerShape(20.dp)),
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -205,6 +217,7 @@ private fun KeyboardShortcutsReferenceCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .purrTvReadableCard(RoundedCornerShape(20.dp))
             .testTag("about_shortcuts_card"),
     ) {
         Column(
@@ -268,7 +281,9 @@ private fun LicenseComponentCard(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .purrTvReadableCard(RoundedCornerShape(18.dp)),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -324,6 +339,7 @@ private fun ExpandableLicenseTextCard(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
+    val isTelevisionMode = LocalIsTelevisionMode.current
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -343,6 +359,7 @@ private fun ExpandableLicenseTextCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .purrFocusRing(RoundedCornerShape(18.dp), scaleOnFocus = false)
                     .handHoverCursor()
                     .clickable(onClick = onToggle)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
@@ -380,16 +397,55 @@ private fun ExpandableLicenseTextCard(
             AnimatedVisibility(visible = expanded) {
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = OpenSourceLicenses.fullTextFor(licenseType),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(14.dp),
-                    )
+                    if (isTelevisionMode) {
+                        val licenseScrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tv_license_reader_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .purrTvScrollableTextPanel(
+                                        scrollState = licenseScrollState,
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                                    .verticalScroll(licenseScrollState)
+                                    .padding(10.dp)
+                                    .testTag("license_text_reader_${licenseType.name.lowercase()}"),
+                            ) {
+                                Text(
+                                    text = OpenSourceLicenses.fullTextFor(licenseType),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = OpenSourceLicenses.fullTextFor(licenseType),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
                 }
             }
         }
