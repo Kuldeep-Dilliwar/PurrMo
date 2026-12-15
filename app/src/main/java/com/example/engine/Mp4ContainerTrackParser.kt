@@ -1,7 +1,6 @@
 package com.example.engine
 
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -60,25 +59,31 @@ object Mp4ContainerTrackParser {
 
     fun inspect(file: File): ParsedContainerMetadata? {
         return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val fileLen = file.length()
-                val moov = findBox(raf, 0L, fileLen, "moov") ?: return@runCatching null
-                val audio = mutableListOf<ParsedContainerTrack>()
-                val textSubs = mutableListOf<ParsedContainerTrack>()
-                val bitmapSubs = mutableListOf<ParsedContainerTrack>()
-
-                forEachBox(raf, moov.payloadStart, moov.end) { box ->
-                    if (box.type == "trak") {
-                        parseTrackMetadata(raf, box, audio, textSubs, bitmapSubs)
-                    }
-                }
-                ParsedContainerMetadata(
-                    containerType = ContainerType.MP4,
-                    audioTracks = audio,
-                    textSubtitleTracks = textSubs,
-                    bitmapSubtitleTracks = bitmapSubs,
-                )
+            FileRandomAccessSource(file).use { source ->
+                inspect(source)
             }
+        }.getOrNull()
+    }
+
+    fun inspect(source: RandomAccessSource): ParsedContainerMetadata? {
+        return runCatching {
+            val fileLen = source.length
+            val moov = findBox(source, 0L, fileLen, "moov") ?: return@runCatching null
+            val audio = mutableListOf<ParsedContainerTrack>()
+            val textSubs = mutableListOf<ParsedContainerTrack>()
+            val bitmapSubs = mutableListOf<ParsedContainerTrack>()
+
+            forEachBox(source, moov.payloadStart, moov.end) { box ->
+                if (box.type == "trak") {
+                    parseTrackMetadata(source, box, audio, textSubs, bitmapSubs)
+                }
+            }
+            ParsedContainerMetadata(
+                containerType = ContainerType.MP4,
+                audioTracks = audio,
+                textSubtitleTracks = textSubs,
+                bitmapSubtitleTracks = bitmapSubs,
+            )
         }.getOrNull()
     }
 
@@ -90,48 +95,67 @@ object Mp4ContainerTrackParser {
         isCancelled: () -> Boolean = { false },
     ): Map<Int, List<RawSubtitleCue>> {
         if (subtitleTracks.isEmpty()) return emptyMap()
+        return runCatching {
+            FileRandomAccessSource(file).use { source ->
+                extractAllSubtitleCues(
+                    source = source,
+                    subtitleTracks = subtitleTracks,
+                    windowStartUs = windowStartUs,
+                    windowEndUs = windowEndUs,
+                    isCancelled = isCancelled,
+                )
+            }
+        }.getOrElse { subtitleTracks.associate { it.containerTrackId to emptyList() } }
+    }
+
+    fun extractAllSubtitleCues(
+        source: RandomAccessSource,
+        subtitleTracks: List<ParsedContainerTrack>,
+        windowStartUs: Long,
+        windowEndUs: Long,
+        isCancelled: () -> Boolean = { false },
+    ): Map<Int, List<RawSubtitleCue>> {
+        if (subtitleTracks.isEmpty()) return emptyMap()
         val wantedIds = subtitleTracks.map { it.containerTrackId }.toSet()
         val result = subtitleTracks.associate { it.containerTrackId to mutableListOf<RawSubtitleCue>() }
 
         return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val fileLen = file.length()
-                val moov = findBox(raf, 0L, fileLen, "moov") ?: return@runCatching result
-                val movieTimescale = readMvhdTimescale(raf, moov)
-                val stblTracks = mutableListOf<ParsedStblTrack>()
+            val fileLen = source.length
+            val moov = findBox(source, 0L, fileLen, "moov") ?: return@runCatching result
+            val movieTimescale = readMvhdTimescale(source, moov)
+            val stblTracks = mutableListOf<ParsedStblTrack>()
 
-                forEachBox(raf, moov.payloadStart, moov.end) { box ->
-                    if (box.type == "trak") {
-                        val parsed = parseTrackSampleTable(raf, box, movieTimescale, wantedIds)
-                        if (parsed != null) stblTracks.add(parsed)
-                    }
+            forEachBox(source, moov.payloadStart, moov.end) { box ->
+                if (box.type == "trak") {
+                    val parsed = parseTrackSampleTable(source, box, movieTimescale, wantedIds)
+                    if (parsed != null) stblTracks.add(parsed)
                 }
-
-                val safeMinUs = (windowStartUs - 8_000_000L).coerceAtLeast(0L)
-                val safeMaxUs = windowEndUs + 2_000_000L
-
-                for (st in stblTracks) {
-                    if (isCancelled()) break
-                    val outList = result[st.trackId] ?: continue
-                    val mime = mp4FourCcToMime(st.codecFourCc)
-                    extractTrackSamples(
-                        raf = raf,
-                        fileLen = fileLen,
-                        st = st,
-                        mime = mime,
-                        windowMinUs = safeMinUs,
-                        windowMaxUs = safeMaxUs,
-                        outCues = outList,
-                        isCancelled = isCancelled,
-                    )
-                }
-                result
             }
+
+            val safeMinUs = (windowStartUs - 8_000_000L).coerceAtLeast(0L)
+            val safeMaxUs = windowEndUs + 2_000_000L
+
+            for (st in stblTracks) {
+                if (isCancelled()) break
+                val outList = result[st.trackId] ?: continue
+                val mime = mp4FourCcToMime(st.codecFourCc)
+                extractTrackSamples(
+                    raf = source,
+                    fileLen = fileLen,
+                    st = st,
+                    mime = mime,
+                    windowMinUs = safeMinUs,
+                    windowMaxUs = safeMaxUs,
+                    outCues = outList,
+                    isCancelled = isCancelled,
+                )
+            }
+            result
         }.getOrElse { result }
     }
 
     private fun parseTrackMetadata(
-        raf: RandomAccessFile,
+        raf: RandomAccessSource,
         trak: BoxHeader,
         audioOut: MutableList<ParsedContainerTrack>,
         textSubOut: MutableList<ParsedContainerTrack>,
@@ -235,7 +259,7 @@ object Mp4ContainerTrackParser {
     }
 
     private fun parseTrackSampleTable(
-        raf: RandomAccessFile,
+        raf: RandomAccessSource,
         trak: BoxHeader,
         movieTimescale: Long,
         wantedIds: Set<Int>,
@@ -286,7 +310,7 @@ object Mp4ContainerTrackParser {
     }
 
     private fun extractTrackSamples(
-        raf: RandomAccessFile,
+        raf: RandomAccessSource,
         fileLen: Long,
         st: ParsedStblTrack,
         mime: String,
@@ -365,7 +389,7 @@ object Mp4ContainerTrackParser {
         return spc.coerceAtLeast(1)
     }
 
-    private fun readMvhdTimescale(raf: RandomAccessFile, moov: BoxHeader): Long {
+    private fun readMvhdTimescale(raf: RandomAccessSource, moov: BoxHeader): Long {
         val mvhd = findBox(raf, moov.payloadStart, moov.end, "mvhd") ?: return 1_000L
         raf.seek(mvhd.payloadStart)
         val version = raf.readUnsignedByte()
@@ -378,7 +402,7 @@ object Mp4ContainerTrackParser {
         return readUInt32(raf).coerceAtLeast(1L)
     }
 
-    private fun readEditListOffsetUs(raf: RandomAccessFile, edts: BoxHeader, movieTimescale: Long): Long {
+    private fun readEditListOffsetUs(raf: RandomAccessSource, edts: BoxHeader, movieTimescale: Long): Long {
         val elst = findBox(raf, edts.payloadStart, edts.end, "elst") ?: return 0L
         if (elst.end - elst.payloadStart < 12L) return 0L
         raf.seek(elst.payloadStart)
@@ -403,7 +427,7 @@ object Mp4ContainerTrackParser {
         }
     }
 
-    private fun readTkhdIdAndFlags(raf: RandomAccessFile, tkhd: BoxHeader): Pair<Int, Int> {
+    private fun readTkhdIdAndFlags(raf: RandomAccessSource, tkhd: BoxHeader): Pair<Int, Int> {
         raf.seek(tkhd.payloadStart)
         val version = raf.readUnsignedByte()
         val f0 = raf.readUnsignedByte()
@@ -419,7 +443,7 @@ object Mp4ContainerTrackParser {
         return trackId to flags
     }
 
-    private fun readMdhdTimescaleAndLanguage(raf: RandomAccessFile, mdhd: BoxHeader): Pair<Long, Int> {
+    private fun readMdhdTimescaleAndLanguage(raf: RandomAccessSource, mdhd: BoxHeader): Pair<Long, Int> {
         raf.seek(mdhd.payloadStart)
         val version = raf.readUnsignedByte()
         raf.skipBytes(3)
@@ -437,7 +461,7 @@ object Mp4ContainerTrackParser {
         return timescale to lang
     }
 
-    private fun readElngLanguage(raf: RandomAccessFile, elng: BoxHeader): String? {
+    private fun readElngLanguage(raf: RandomAccessSource, elng: BoxHeader): String? {
         val payloadLen = (elng.end - elng.payloadStart).toInt()
         if (payloadLen <= 4 || payloadLen > 128) return null
         raf.seek(elng.payloadStart + 4L) // skip version + flags
@@ -448,7 +472,7 @@ object Mp4ContainerTrackParser {
         return String(bytes, 0, len, StandardCharsets.UTF_8).trim().ifEmpty { null }
     }
 
-    private fun readHdlrTypeAndName(raf: RandomAccessFile, hdlr: BoxHeader): Pair<String, String?> {
+    private fun readHdlrTypeAndName(raf: RandomAccessSource, hdlr: BoxHeader): Pair<String, String?> {
         val payloadLen = (hdlr.end - hdlr.payloadStart).toInt()
         if (payloadLen < 24) return "" to null
         raf.seek(hdlr.payloadStart + 8L) // skip ver/flags(4) + pre_defined(4)
@@ -464,7 +488,7 @@ object Mp4ContainerTrackParser {
         return hType to parsedName
     }
 
-    private fun readUdtaTrackName(raf: RandomAccessFile, udta: BoxHeader): String? {
+    private fun readUdtaTrackName(raf: RandomAccessSource, udta: BoxHeader): String? {
         var found: String? = null
         forEachBox(raf, udta.payloadStart, udta.end) { child ->
             if (found != null) return@forEachBox
@@ -510,7 +534,7 @@ object Mp4ContainerTrackParser {
         return found
     }
 
-    private fun readFirstStsdFourCc(raf: RandomAccessFile, stsd: BoxHeader): String? {
+    private fun readFirstStsdFourCc(raf: RandomAccessSource, stsd: BoxHeader): String? {
         if (stsd.end - stsd.payloadStart < 16L) return null
         raf.seek(stsd.payloadStart + 12L) // ver/flags(4) + entry_count(4) + entry_size(4)
         val fourCc = ByteArray(4)
@@ -518,7 +542,7 @@ object Mp4ContainerTrackParser {
         return String(fourCc, StandardCharsets.US_ASCII)
     }
 
-    private fun readStts(raf: RandomAccessFile, box: BoxHeader): List<Pair<Int, Int>> {
+    private fun readStts(raf: RandomAccessSource, box: BoxHeader): List<Pair<Int, Int>> {
         raf.seek(box.payloadStart + 4L)
         val count = readUInt32(raf).toInt().coerceIn(0, 200_000)
         val list = ArrayList<Pair<Int, Int>>(min(count, 4096))
@@ -531,7 +555,7 @@ object Mp4ContainerTrackParser {
         return list
     }
 
-    private fun readStsc(raf: RandomAccessFile, box: BoxHeader): List<Triple<Int, Int, Int>> {
+    private fun readStsc(raf: RandomAccessSource, box: BoxHeader): List<Triple<Int, Int, Int>> {
         raf.seek(box.payloadStart + 4L)
         val count = readUInt32(raf).toInt().coerceIn(0, 200_000)
         val list = ArrayList<Triple<Int, Int, Int>>(min(count, 4096))
@@ -545,7 +569,7 @@ object Mp4ContainerTrackParser {
         return list
     }
 
-    private fun readStsz(raf: RandomAccessFile, box: BoxHeader): IntArray {
+    private fun readStsz(raf: RandomAccessSource, box: BoxHeader): IntArray {
         raf.seek(box.payloadStart + 4L)
         val fixedSize = readUInt32(raf).toInt()
         val count = readUInt32(raf).toInt().coerceIn(0, 500_000)
@@ -561,7 +585,7 @@ object Mp4ContainerTrackParser {
         return arr
     }
 
-    private fun readStco(raf: RandomAccessFile, box: BoxHeader): LongArray {
+    private fun readStco(raf: RandomAccessSource, box: BoxHeader): LongArray {
         raf.seek(box.payloadStart + 4L)
         val count = readUInt32(raf).toInt().coerceIn(0, 500_000)
         val arr = LongArray(count)
@@ -572,7 +596,7 @@ object Mp4ContainerTrackParser {
         return arr
     }
 
-    private fun readCo64(raf: RandomAccessFile, box: BoxHeader): LongArray {
+    private fun readCo64(raf: RandomAccessSource, box: BoxHeader): LongArray {
         raf.seek(box.payloadStart + 4L)
         val count = readUInt32(raf).toInt().coerceIn(0, 500_000)
         val arr = LongArray(count)
@@ -617,7 +641,7 @@ object Mp4ContainerTrackParser {
         else -> "text/plain"
     }
 
-    private fun findBox(raf: RandomAccessFile, start: Long, end: Long, targetType: String): BoxHeader? {
+    private fun findBox(raf: RandomAccessSource, start: Long, end: Long, targetType: String): BoxHeader? {
         var found: BoxHeader? = null
         forEachBox(raf, start, end) { box ->
             if (found == null && box.type == targetType) {
@@ -628,7 +652,7 @@ object Mp4ContainerTrackParser {
     }
 
     private inline fun forEachBox(
-        raf: RandomAccessFile,
+        raf: RandomAccessSource,
         start: Long,
         end: Long,
         action: (BoxHeader) -> Unit,
@@ -664,7 +688,7 @@ object Mp4ContainerTrackParser {
         }
     }
 
-    private fun readUInt32(raf: RandomAccessFile): Long {
+    private fun readUInt32(raf: RandomAccessSource): Long {
         val b0 = raf.readUnsignedByte().toLong()
         val b1 = raf.readUnsignedByte().toLong()
         val b2 = raf.readUnsignedByte().toLong()

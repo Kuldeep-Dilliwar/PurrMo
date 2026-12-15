@@ -86,8 +86,7 @@ object SlowMoVideoProcessor {
                     extractor = MediaExtractor().apply { setDataSource(context, inputUri, null) }
                     val videoTrackIndex = findTrack(extractor, "video/")
                         ?: throw IllegalStateException("No video track found in selected file.")
-                    val containerMeta = MediaExportHelper.resolveLocalFile(context, inputUri)
-                        ?.let { ContainerTrackInspector.inspect(it) }
+                    val containerMeta = MediaExportHelper.inspectContainerMetadata(context, inputUri)
                     var audioTrackCount = 0
                     var firstAudioMime: String? = null
                     var extractorSubtitleCount = 0

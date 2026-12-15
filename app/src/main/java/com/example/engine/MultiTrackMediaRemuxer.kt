@@ -72,8 +72,7 @@ object MultiTrackMediaRemuxer {
 
             val (sps, pps) = extractAvcSpsPps(videoFormat) ?: return false
 
-            val localFile = MediaExportHelper.resolveLocalFile(context, originalUri)
-            val containerMeta = localFile?.let { ContainerTrackInspector.inspect(it) }
+            val containerMeta = MediaExportHelper.inspectContainerMetadata(context, originalUri)
 
             probeExtractor.setDataSource(context, originalUri, null)
             val audioTrackIndices = mutableListOf<Int>()
@@ -88,7 +87,6 @@ object MultiTrackMediaRemuxer {
             }
 
             val useContainerSubtitles = includeSubtitles &&
-                localFile != null &&
                 containerMeta != null &&
                 containerMeta.textSubtitleTracks.isNotEmpty()
             val subtitleCountToProcess = if (useContainerSubtitles) {
@@ -173,8 +171,9 @@ object MultiTrackMediaRemuxer {
                     progressBase * 0.65f,
                     "Syncing ${subTracks.size} subtitle track${if (subTracks.size == 1) "" else "s"}…",
                 )
-                val extractedCuesByTrackId = ContainerTrackInspector.extractAllSubtitleCues(
-                    file = localFile,
+                val extractedCuesByTrackId = MediaExportHelper.extractContainerSubtitleCues(
+                    context = context,
+                    uri = originalUri,
                     metadata = containerMeta,
                     windowStartUs = videoOriginPtsUs,
                     windowEndUs = videoEndPtsUs,

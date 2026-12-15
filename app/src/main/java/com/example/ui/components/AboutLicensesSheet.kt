@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,35 +18,52 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.engine.PurrTempCacheManager
+import com.example.engine.TempCacheSummary
+import com.example.engine.TempCacheSweepResult
 import com.example.ui.input.ShortcutGuideEntry
 import com.example.ui.input.StudioShortcutResolver
+import kotlinx.coroutines.launch
 
 /**
  * Strawberry Milk & Velvet Berry adaptive sheet/modal displaying PurrMo app details,
@@ -55,9 +73,21 @@ import com.example.ui.input.StudioShortcutResolver
 @Composable
 fun AboutLicensesSheet(
     onDismiss: () -> Unit,
+    onInspectTempCache: suspend () -> TempCacheSummary = { TempCacheSummary() },
+    onClearTempCache: suspend () -> TempCacheSweepResult = { TempCacheSweepResult() },
 ) {
     var expandedLicense by rememberSaveable { mutableStateOf<LicenseType?>(null) }
     val initialCardFocusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var cacheSummary by remember { mutableStateOf<TempCacheSummary?>(null) }
+    var isClearingCache by remember { mutableStateOf(false) }
+    var clearStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        cacheSummary = runCatching { onInspectTempCache() }.getOrDefault(TempCacheSummary())
+    }
 
     AdaptivePurrSheet(
         onDismiss = onDismiss,
@@ -153,6 +183,36 @@ fun AboutLicensesSheet(
                 }
             }
 
+            // Storage & Temp Cache Inspector + Manual Clear Button
+            StorageTempCacheCard(
+                summary = cacheSummary,
+                isClearing = isClearingCache,
+                statusMessage = clearStatusMessage,
+                onClearClick = {
+                    if (isClearingCache) return@StorageTempCacheCard
+                    isClearingCache = true
+                    scope.launch {
+                        val result = runCatching { onClearTempCache() }
+                            .getOrDefault(TempCacheSweepResult())
+                        val updated = runCatching { onInspectTempCache() }
+                            .getOrDefault(TempCacheSummary())
+                        cacheSummary = updated
+                        clearStatusMessage = when {
+                            result.freedBytes > 0L -> context.getString(
+                                R.string.about_storage_cleared_freed,
+                                PurrTempCacheManager.formatStorageSize(result.freedBytes),
+                            )
+                            updated.protectedBytes > 0L -> context.getString(
+                                R.string.about_storage_cleared_active_protected,
+                                PurrTempCacheManager.formatStorageSize(updated.protectedBytes),
+                            )
+                            else -> context.getString(R.string.about_storage_cleared_already_clean)
+                        }
+                        isClearingCache = false
+                    }
+                },
+            )
+
             // Keyboard & Mouse Shortcuts Reference (PC / ChromeOS / Waydroid)
             KeyboardShortcutsReferenceCard(
                 entries = StudioShortcutResolver.STUDIO_SHORTCUT_GUIDE_ENTRIES,
@@ -202,6 +262,165 @@ fun AboutLicensesSheet(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StorageTempCacheCard(
+    summary: TempCacheSummary?,
+    isClearing: Boolean,
+    statusMessage: String?,
+    onClearClick: () -> Unit,
+) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val badgeLabel = when {
+        summary == null -> stringResource(R.string.about_storage_measuring)
+        summary.totalBytes <= 0L -> stringResource(R.string.about_storage_clean_badge)
+        else -> stringResource(
+            R.string.about_storage_usage_badge,
+            PurrTempCacheManager.formatStorageSize(summary.totalBytes),
+        )
+    }
+    val isClean = summary != null && summary.totalBytes <= 0L
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { cardSize = it }
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .testTag("about_storage_cache_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.about_storage_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isClean) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isClean) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("about_storage_cache_size_badge"),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.about_storage_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (summary != null && summary.protectedBytes > 0L) {
+                Text(
+                    text = stringResource(
+                        R.string.about_storage_protected_note,
+                        PurrTempCacheManager.formatStorageSize(summary.protectedBytes),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            AnimatedVisibility(visible = !statusMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_storage_cache_status"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = statusMessage.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onClearClick,
+                enabled = !isClearing,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .onFocusChanged { state ->
+                        if (state.isFocused) {
+                            scope.launch {
+                                val padPx = with(density) { 44.dp.toPx() }
+                                val w = cardSize.width.toFloat().coerceAtLeast(1f)
+                                val h = cardSize.height.toFloat().coerceAtLeast(1f)
+                                bringIntoViewRequester.bringIntoView(
+                                    Rect(left = 0f, top = -padPx, right = w, bottom = h + padPx),
+                                )
+                            }
+                        }
+                    }
+                    .purrFocusRing(RoundedCornerShape(50))
+                    .handHoverCursor()
+                    .testTag("about_clear_cache_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isClearing) {
+                        stringResource(R.string.about_storage_clearing_button)
+                    } else {
+                        stringResource(R.string.about_storage_clear_button)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }

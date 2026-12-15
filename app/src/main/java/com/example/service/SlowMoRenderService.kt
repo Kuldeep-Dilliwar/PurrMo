@@ -89,6 +89,8 @@ object RenderServiceController {
     private var pendingQueueInternal: MutableList<QueuedRenderJob> = mutableListOf()
     private var completedInBatchInternal: MutableList<SlowMoClipEntity> = mutableListOf()
     private var batchTotalCountInternal: Int = 0
+    @Volatile
+    private var activeStudioInputPath: String? = null
 
     private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var fallbackDrainJob: Job? = null
@@ -212,6 +214,10 @@ object RenderServiceController {
         }
         if (removed) {
             notifyServiceQueueChanged(context)
+            val appCtx = context.applicationContext
+            fallbackScope.launch {
+                runCatching { MediaExportHelper.sweepUnusedTempCache(appCtx) }
+            }
         }
         return removed
     }
@@ -264,15 +270,36 @@ object RenderServiceController {
                 publishQueueSnapshotLocked()
             }
             _renderState.value = RenderState.Idle
+            val appCtx = context.applicationContext
+            fallbackScope.launch {
+                runCatching { MediaExportHelper.sweepUnusedTempCache(appCtx) }
+            }
         }
     }
 
     /**
-     * Returns file paths of all videos currently active or waiting in the queue so cache cleanup
-     * never deletes a staged video before its turn to render.
+     * Records the local file path currently loaded in Studio (if staged or sample) so background
+     * cache sweeps never delete a file while the user is previewing or trimming it.
+     */
+    fun updateActiveStudioInputPath(path: String?) {
+        activeStudioInputPath = path
+    }
+
+    /**
+     * True while a render job is actively decoding/encoding/remuxing so active `purrmo_vid_*.mp4`
+     * scratch files are protected from temp cache sweeps.
+     */
+    fun hasActiveRender(): Boolean = synchronized(lock) {
+        activeJobInternal != null
+    } || isDrainLoopRunning.get()
+
+    /**
+     * Returns file paths of all videos currently open in Studio, actively rendering, or waiting
+     * in the queue so cache cleanup never deletes a staged video while it is still needed.
      */
     fun referencedInputPaths(): Set<String> = synchronized(lock) {
         buildSet {
+            activeStudioInputPath?.let { add(it) }
             activeJobInternal?.inputUri?.path?.let { add(it) }
             pendingQueueInternal.forEach { job ->
                 job.inputUri.path?.let { add(it) }
@@ -466,18 +493,25 @@ object RenderServiceController {
                 remainingInQueue = remainingInQueue,
             )
         } catch (_: RenderCancelledException) {
+            runCatching { if (outVideo.exists()) outVideo.delete() }
+            runCatching { if (outThumb.exists()) outThumb.delete() }
             val remaining = recordJobEndedWithoutClip()
             if (remaining == 0 || cancelAllFlag.get()) {
                 updateState(RenderState.Idle)
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Slow-mo render failed for job ${job.jobId}", t)
+            runCatching { if (outVideo.exists()) outVideo.delete() }
+            runCatching { if (outThumb.exists()) outThumb.delete() }
             val remaining = recordJobEndedWithoutClip()
             val msg = t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness."
             if (remaining == 0) {
                 updateState(RenderState.Error(msg))
             }
             PurrMoNotifications.postErrorNotification(appContext, job.displayName, msg)
+        } finally {
+            // Immediately sweep any unreferenced staged input or orphaned scratch file
+            runCatching { MediaExportHelper.sweepUnusedTempCache(appContext) }
         }
     }
 

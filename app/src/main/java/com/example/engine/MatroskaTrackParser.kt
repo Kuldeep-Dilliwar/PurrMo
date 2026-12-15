@@ -2,7 +2,6 @@ package com.example.engine
 
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.util.zip.Inflater
 import kotlin.math.min
@@ -65,9 +64,16 @@ object MatroskaTrackParser {
 
     fun inspect(file: File): ParsedContainerMetadata? {
         return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                parseSegmentHeader(BufferedSeekReader(raf, file.length()))?.metadata
+            FileRandomAccessSource(file).use { source ->
+                inspect(source)
             }
+        }.getOrNull()
+    }
+
+    fun inspect(source: RandomAccessSource): ParsedContainerMetadata? {
+        return runCatching {
+            source.seek(0L)
+            parseSegmentHeader(BufferedSeekReader(source, source.length))?.metadata
         }.getOrNull()
     }
 
@@ -83,13 +89,34 @@ object MatroskaTrackParser {
         isCancelled: () -> Boolean = { false },
     ): Map<Int, List<RawSubtitleCue>> {
         if (subtitleTracks.isEmpty()) return emptyMap()
+        return runCatching {
+            FileRandomAccessSource(file).use { source ->
+                extractAllSubtitleCues(
+                    source = source,
+                    subtitleTracks = subtitleTracks,
+                    windowStartUs = windowStartUs,
+                    windowEndUs = windowEndUs,
+                    isCancelled = isCancelled,
+                )
+            }
+        }.getOrElse { subtitleTracks.associate { it.containerTrackId to emptyList() } }
+    }
+
+    fun extractAllSubtitleCues(
+        source: RandomAccessSource,
+        subtitleTracks: List<ParsedContainerTrack>,
+        windowStartUs: Long,
+        windowEndUs: Long,
+        isCancelled: () -> Boolean = { false },
+    ): Map<Int, List<RawSubtitleCue>> {
+        if (subtitleTracks.isEmpty()) return emptyMap()
         val trackByNumber = subtitleTracks.associateBy { it.containerTrackId }
         val result = subtitleTracks.associate { it.containerTrackId to mutableListOf<RawSubtitleCue>() }
 
         return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val reader = BufferedSeekReader(raf, file.length())
-                val layout = parseSegmentHeader(reader) ?: return@runCatching result
+            source.seek(0L)
+            val reader = BufferedSeekReader(source, source.length)
+            val layout = parseSegmentHeader(reader) ?: return@runCatching result
                 val tsScaleNs = layout.timestampScaleNs.coerceAtLeast(1L)
                 val safeMinUs = (windowStartUs - SUBTITLE_PREROLL_US).coerceAtLeast(0L)
                 val safeMaxUs = windowEndUs + 2_000_000L
@@ -130,7 +157,6 @@ object MatroskaTrackParser {
                     }
                 }
                 result
-            }
         }.getOrElse { result }
     }
 
@@ -659,11 +685,11 @@ object MatroskaTrackParser {
     }
 
     /**
-     * Fast 64 KB buffered reader over `RandomAccessFile`: small EBML reads happen in RAM with zero
+     * Fast 64 KB buffered reader over [RandomAccessSource]: small EBML reads happen in RAM with zero
      * syscalls while large video/audio block skips jump directly in O(1).
      */
     private class BufferedSeekReader(
-        private val raf: RandomAccessFile,
+        private val source: RandomAccessSource,
         val fileLength: Long,
     ) {
         private val buf = ByteArray(64 * 1024)
@@ -680,9 +706,9 @@ object MatroskaTrackParser {
             if (position >= fileLength) return false
             val inBufOffset = position - bufStartPos
             if (inBufOffset >= 0L && inBufOffset + minBytes <= bufLen) return true
-            raf.seek(position)
+            source.seek(position)
             bufStartPos = position
-            bufLen = raf.read(buf).coerceAtLeast(0)
+            bufLen = source.read(buf, 0, buf.size).coerceAtLeast(0)
             return bufLen >= minBytes
         }
 

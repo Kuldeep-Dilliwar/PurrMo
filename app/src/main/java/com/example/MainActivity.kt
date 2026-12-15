@@ -868,7 +868,11 @@ private fun PurrMoAppShell(
         }
 
         if (showAboutSheet) {
-            AboutLicensesSheet(onDismiss = { showAboutSheet = false })
+            AboutLicensesSheet(
+                onDismiss = { showAboutSheet = false },
+                onInspectTempCache = viewModel::inspectTempCache,
+                onClearTempCache = viewModel::clearTempCache,
+            )
         }
 
         val hardwareProfile = uiState.hardwareProfile

@@ -20,6 +20,7 @@ import com.example.R
 import com.example.data.ClipRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -32,8 +33,7 @@ object MediaExportHelper {
         var detectedFps = 30
         val audioTracks = mutableListOf<MediaTrackInfo>()
         val extractorSubtitleTracks = mutableListOf<MediaTrackInfo>()
-        val localFile = resolveLocalFile(context, uri)
-        val containerMeta = localFile?.let { ContainerTrackInspector.inspect(it) }
+        val containerMeta = inspectContainerMetadata(context, uri)
 
         try {
             retriever.setDataSource(context, uri)
@@ -184,8 +184,7 @@ object MediaExportHelper {
     }
 
     /**
-     * Resolves a readable local [File] for a staged `file://` video URI so PurrMo's pure-Kotlin
-     * MKV/MP4 container parsers can read real track titles and subtitle cues directly.
+     * Resolves a readable local [File] for a `file://` video URI when applicable.
      */
     fun resolveLocalFile(context: Context, uri: Uri): File? {
         if (uri.scheme == "file" || uri.scheme == null) {
@@ -193,6 +192,84 @@ object MediaExportHelper {
             return File(path).takeIf { it.exists() && it.isFile && it.canRead() }
         }
         return null
+    }
+
+    /**
+     * Opens a zero-copy [RandomAccessSource] over either a local `file://` or an Android
+     * `content://` URI (`ParcelFileDescriptor` + buffered `FileChannel`), copying **0 bytes** to disk.
+     * Returns `null` if the provider is not directly seekable (e.g., an unseekable pipe).
+     */
+    fun openRandomAccessSource(context: Context, uri: Uri): RandomAccessSource? {
+        val localFile = resolveLocalFile(context, uri)
+        if (localFile != null) {
+            return runCatching { FileRandomAccessSource(localFile) }.getOrNull()
+        }
+        if (uri.scheme != "content") return null
+
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+            ?: return null
+        val fis = try {
+            FileInputStream(pfd.fileDescriptor)
+        } catch (_: Throwable) {
+            runCatching { pfd.close() }
+            return null
+        }
+        return try {
+            val channel = fis.channel
+            val size = channel.size()
+            if (size < 12L) {
+                runCatching { fis.close() }
+                runCatching { pfd.close() }
+                return null
+            }
+            // Verify random-access seeking works (throws IOException on pipes/sockets)
+            channel.position(0L)
+            BufferedChannelRandomAccessSource(
+                channel = channel,
+                extraCloseable = Closeable {
+                    runCatching { fis.close() }
+                    runCatching { pfd.close() }
+                },
+            )
+        } catch (_: Throwable) {
+            runCatching { fis.close() }
+            runCatching { pfd.close() }
+            null
+        }
+    }
+
+    /**
+     * Inspects MKV/MP4 container track names, languages, and subtitle tracks directly over the
+     * source URI with **zero bytes copied**.
+     */
+    fun inspectContainerMetadata(context: Context, uri: Uri): ParsedContainerMetadata? {
+        return openRandomAccessSource(context, uri)?.use { source ->
+            ContainerTrackInspector.inspect(source)
+        }
+    }
+
+    /**
+     * Extracts text subtitle cues directly from an MKV or MP4 `content://` or `file://` source
+     * without copying the video into app cache.
+     */
+    fun extractContainerSubtitleCues(
+        context: Context,
+        uri: Uri,
+        metadata: ParsedContainerMetadata,
+        windowStartUs: Long,
+        windowEndUs: Long,
+        isCancelled: () -> Boolean = { false },
+    ): Map<Int, List<RawSubtitleCue>> {
+        if (metadata.textSubtitleTracks.isEmpty()) return emptyMap()
+        return openRandomAccessSource(context, uri)?.use { source ->
+            ContainerTrackInspector.extractAllSubtitleCues(
+                source = source,
+                metadata = metadata,
+                windowStartUs = windowStartUs,
+                windowEndUs = windowEndUs,
+                isCancelled = isCancelled,
+            )
+        } ?: emptyMap()
     }
 
     private fun shortCodecLabel(mimeType: String): String? = when (mimeType.lowercase()) {
@@ -230,49 +307,154 @@ object MediaExportHelper {
     }
 
     /**
-     * Stages an external `content://` video URI into PurrMo's private cache directory while preserving
-     * its human-readable display name. External apps (Photos, WhatsApp, Files, etc.) grant only a
-     * temporary Activity-scoped read permission; staging guarantees smooth playback, trimming, and
-     * screen-off foreground-service rendering without SecurityException.
+     * Prepares an imported or shared video URI for Studio with **true zero-copy streaming**
+     * whenever the provider supports direct seekable reads (`PickVisualMedia`, `OpenDocument`,
+     * `GetContent`, gallery/file shares).
+     *
+     * Falls back to a single temporary staging file ONLY for non-seekable pipes or virtual streams,
+     * and immediately sweeps all unreferenced temp cache files (`0` old copies retained).
      */
-    suspend fun stageExternalVideo(context: Context, uri: Uri): Pair<Uri, String> =
-        withContext(Dispatchers.IO) {
-            val originalName = resolveDisplayName(context, uri)
-            if (uri.scheme != "content") {
+    suspend fun prepareVideoForStudio(
+        context: Context,
+        uri: Uri,
+        protectedPaths: Set<String> = emptySet(),
+    ): Pair<Uri, String> = withContext(Dispatchers.IO) {
+        val originalName = resolveDisplayName(context, uri)
+        val queueProtected = com.example.service.RenderServiceController.referencedInputPaths()
+        val hasActiveRender = com.example.service.RenderServiceController.hasActiveRender()
+        val allProtected = queueProtected + protectedPaths
+
+        if (uri.scheme == "content") {
+            // Request persistable read permission when offered (e.g. OpenDocument on Android/TV/PC)
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+
+        val isDirectlySeekable = if (uri.scheme == "content") {
+            probeDirectSeekableReadable(context, uri)
+        } else {
+            true
+        }
+
+        val strategy = PurrTempCacheManager.decideImportStrategy(
+            uriScheme = uri.scheme,
+            isDirectDescriptorSeekable = isDirectlySeekable,
+        )
+
+        if (strategy == ImportStreamStrategy.DIRECT_ZERO_COPY) {
+            // Sweep any legacy or previously staged temp imports since we stream directly with 0 copies
+            PurrTempCacheManager.sweepTempCache(
+                cacheDir = context.cacheDir,
+                protectedPaths = allProtected,
+                hasActiveRender = hasActiveRender,
+                includeSampleClip = false,
+            )
+            return@withContext uri to originalName
+        }
+
+        // Rare fallback: unseekable external pipe/stream. Sweep old unreferenced temp imports first
+        // so storage never multiplies across repeated imports.
+        PurrTempCacheManager.sweepTempCache(
+            cacheDir = context.cacheDir,
+            protectedPaths = allProtected,
+            hasActiveRender = hasActiveRender,
+            includeSampleClip = false,
+        )
+
+        val stageDir = File(context.cacheDir, PurrTempCacheManager.SHARED_IMPORTS_DIR_NAME).apply { mkdirs() }
+        val ext = resolveExtension(context, uri)
+        val destFile = File(stageDir, "import_${System.currentTimeMillis()}.$ext")
+
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: return@withContext uri to originalName
+
+            if (destFile.length() <= 0L) {
+                runCatching { destFile.delete() }
                 return@withContext uri to originalName
             }
 
-            val stageDir = File(context.cacheDir, "shared_imports").apply { mkdirs() }
-            val ext = resolveExtension(context, uri)
-            val destFile = File(stageDir, "import_${System.currentTimeMillis()}.$ext")
+            // Retain 0 old unreferenced copies — keep only the newly staged file + protected queue inputs
+            PurrTempCacheManager.sweepTempCache(
+                cacheDir = context.cacheDir,
+                protectedPaths = allProtected + destFile.absolutePath,
+                hasActiveRender = hasActiveRender,
+                includeSampleClip = false,
+            )
 
-            try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
-                    }
-                } ?: return@withContext uri to originalName
-
-                if (destFile.length() <= 0L) {
-                    runCatching { destFile.delete() }
-                    return@withContext uri to originalName
-                }
-
-                // Prune older staged imports while protecting any file currently active or
-                // waiting in the PurrMo render queue plus the latest 3 imports.
-                val protectedPaths = com.example.service.RenderServiceController.referencedInputPaths()
-                stageDir.listFiles()
-                    ?.filter { it.isFile && it.absolutePath !in protectedPaths }
-                    ?.sortedByDescending { it.lastModified() }
-                    ?.drop(3)
-                    ?.forEach { oldFile -> runCatching { oldFile.delete() } }
-
-                Uri.fromFile(destFile) to originalName
-            } catch (_: Throwable) {
-                runCatching { destFile.delete() }
-                uri to originalName
-            }
+            Uri.fromFile(destFile) to originalName
+        } catch (_: Throwable) {
+            runCatching { destFile.delete() }
+            uri to originalName
         }
+    }
+
+    /**
+     * Backward-compatible alias that delegates to zero-copy [prepareVideoForStudio].
+     */
+    suspend fun stageExternalVideo(context: Context, uri: Uri): Pair<Uri, String> =
+        prepareVideoForStudio(context, uri)
+
+    /**
+     * Checks whether a `content://` URI can be opened as a seekable, non-empty file descriptor
+     * so `MediaPlayer`, `MediaMetadataRetriever`, `MediaExtractor`, and `ContainerTrackInspector`
+     * can all stream it directly with 0 bytes copied.
+     */
+    private fun probeDirectSeekableReadable(context: Context, uri: Uri): Boolean {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+            ?: return false
+        return try {
+            FileInputStream(pfd.fileDescriptor).use { fis ->
+                val channel = fis.channel
+                val size = channel.size()
+                if (size <= 0L) return false
+                channel.position(0L)
+                val probe = java.nio.ByteBuffer.allocate(16)
+                val read = channel.read(probe)
+                read > 0
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { pfd.close() }
+        }
+    }
+
+    suspend fun inspectTempCache(
+        context: Context,
+        extraProtectedPaths: Set<String> = emptySet(),
+    ): TempCacheSummary = withContext(Dispatchers.IO) {
+        val protected = com.example.service.RenderServiceController.referencedInputPaths() + extraProtectedPaths
+        val hasActiveRender = com.example.service.RenderServiceController.hasActiveRender()
+        PurrTempCacheManager.inspectTempCache(
+            cacheDir = context.cacheDir,
+            protectedPaths = protected,
+            hasActiveRender = hasActiveRender,
+            includeSampleClip = true,
+        )
+    }
+
+    suspend fun sweepUnusedTempCache(
+        context: Context,
+        extraProtectedPaths: Set<String> = emptySet(),
+        includeSampleClip: Boolean = false,
+    ): TempCacheSweepResult = withContext(Dispatchers.IO) {
+        val protected = com.example.service.RenderServiceController.referencedInputPaths() + extraProtectedPaths
+        val hasActiveRender = com.example.service.RenderServiceController.hasActiveRender()
+        PurrTempCacheManager.sweepTempCache(
+            cacheDir = context.cacheDir,
+            protectedPaths = protected,
+            hasActiveRender = hasActiveRender,
+            includeSampleClip = includeSampleClip,
+        )
+    }
 
     private fun resolveExtension(context: Context, uri: Uri): String {
         val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()

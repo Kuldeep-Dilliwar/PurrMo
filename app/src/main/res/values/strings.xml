@@ -247,6 +247,19 @@
     <string name="tv_sheet_scroll_hint">Use ▲ / ▼ on remote to scroll</string>
     <string name="tv_license_reader_hint">Use ▲ / ▼ on remote to read license text</string>
 
+    <!-- Storage & Temp Cache (About Sheet) -->
+    <string name="about_storage_title">Storage &amp; Temp Cache</string>
+    <string name="about_storage_subtitle">Videos stream directly with zero copy. Saved renders in My PurrMo Clips are never touched.</string>
+    <string name="about_storage_measuring">Checking…</string>
+    <string name="about_storage_clean_badge">Tidy · 0 MB</string>
+    <string name="about_storage_usage_badge">%1$s temp</string>
+    <string name="about_storage_protected_note">Active studio or queued render files (%1$s) stay protected until finished.</string>
+    <string name="about_storage_clear_button">Clear Temp Cache</string>
+    <string name="about_storage_clearing_button">Clearing…</string>
+    <string name="about_storage_cleared_freed">Freed %1$s of temporary cache!</string>
+    <string name="about_storage_cleared_already_clean">Already squeaky clean! 0 MB temporary cache.</string>
+    <string name="about_storage_cleared_active_protected">Cleaned unused cache (%1$s protected by active render or preview).</string>
+
     <!-- Errors -->
     <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>
     <string name="error_render_generic">Rendering hit a snag. Try a shorter trim range or Fast smoothness.</string>

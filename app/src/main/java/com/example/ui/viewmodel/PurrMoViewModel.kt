@@ -150,6 +150,10 @@ class PurrMoViewModel(
             }
             _uiState.update { it.copy(hardwareProfile = profile) }
         }
+        // Automatically sweep orphaned v1.0.4 cached imports & crashed scratch files on app startup
+        viewModelScope.launch {
+            runCatching { MediaExportHelper.sweepUnusedTempCache(getApplication()) }
+        }
         viewModelScope.launch {
             RenderServiceController.renderState.collect { serviceState ->
                 _uiState.update { current ->
@@ -206,8 +210,13 @@ class PurrMoViewModel(
             }
             try {
                 val app = getApplication<Application>()
-                val (stagedUri, resolvedName) = MediaExportHelper.stageExternalVideo(app, uri)
-                val metadata = MediaExportHelper.inspectVideo(app, stagedUri)
+                // Release old Studio file reference first so any previously staged temp copy can be swept
+                RenderServiceController.updateActiveStudioInputPath(null)
+                val (preparedUri, resolvedName) = MediaExportHelper.prepareVideoForStudio(app, uri)
+                RenderServiceController.updateActiveStudioInputPath(
+                    preparedUri.takeIf { it.scheme == "file" }?.path,
+                )
+                val metadata = MediaExportHelper.inspectVideo(app, preparedUri)
                     .copy(displayName = resolvedName)
                 val stillRendering = _uiState.value.renderState is RenderState.Rendering
                 val greeting = when {
@@ -251,8 +260,13 @@ class PurrMoViewModel(
             RenderServiceController.resetIfNotRendering()
             _uiState.update { it.copy(isGeneratingSample = true) }
             try {
-                val sampleUri = SampleCatClipGenerator.getOrCreateSampleClip(getApplication())
-                val metadata = MediaExportHelper.inspectVideo(getApplication(), sampleUri)
+                val app = getApplication<Application>()
+                val sampleUri = SampleCatClipGenerator.getOrCreateSampleClip(app)
+                RenderServiceController.updateActiveStudioInputPath(
+                    sampleUri.takeIf { it.scheme == "file" }?.path,
+                )
+                runCatching { MediaExportHelper.sweepUnusedTempCache(app) }
+                val metadata = MediaExportHelper.inspectVideo(app, sampleUri)
                     .copy(displayName = "Kitten Yarn Leap")
                 _uiState.update {
                     it.copy(
@@ -385,6 +399,7 @@ class PurrMoViewModel(
 
     fun clearSourceVideo() {
         RenderServiceController.resetIfNotRendering()
+        RenderServiceController.updateActiveStudioInputPath(null)
         _uiState.update {
             it.copy(
                 sourceVideo = null,
@@ -394,6 +409,28 @@ class PurrMoViewModel(
                 previewMode = PreviewMode.ORIGINAL,
             )
         }
+        viewModelScope.launch {
+            runCatching { MediaExportHelper.sweepUnusedTempCache(getApplication()) }
+        }
+    }
+
+    suspend fun inspectTempCache(): com.example.engine.TempCacheSummary {
+        val activeStudioPath = _uiState.value.sourceVideo?.uri
+            ?.takeIf { it.scheme == "file" }?.path
+        return MediaExportHelper.inspectTempCache(
+            context = getApplication(),
+            extraProtectedPaths = activeStudioPath?.let { setOf(it) } ?: emptySet(),
+        )
+    }
+
+    suspend fun clearTempCache(): com.example.engine.TempCacheSweepResult {
+        val activeStudioPath = _uiState.value.sourceVideo?.uri
+            ?.takeIf { it.scheme == "file" }?.path
+        return MediaExportHelper.sweepUnusedTempCache(
+            context = getApplication(),
+            extraProtectedPaths = activeStudioPath?.let { setOf(it) } ?: emptySet(),
+            includeSampleClip = true,
+        )
     }
 
     fun startRender() {
