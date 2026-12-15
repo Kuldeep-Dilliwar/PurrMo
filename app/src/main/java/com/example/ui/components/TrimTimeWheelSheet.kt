@@ -279,9 +279,12 @@ fun TrimTimeWheelBottomSheet(
         draftEndMs = nextEnd
     }
 
+    val isTelevisionMode = LocalIsTelevisionMode.current
     val sheetFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { sheetFocusRequester.requestFocus() }
+    LaunchedEffect(isTelevisionMode) {
+        if (!isTelevisionMode) {
+            runCatching { sheetFocusRequester.requestFocus() }
+        }
     }
 
     BackHandler(onBack = onDismiss)
@@ -295,6 +298,7 @@ fun TrimTimeWheelBottomSheet(
                 val action = StudioShortcutResolver.resolveWheelKey(
                     key = keyEvent.toShortcutKeyOrNull(),
                     isShiftPressed = keyEvent.isShiftPressed,
+                    isTelevisionMode = isTelevisionMode,
                 ) ?: return@onPreviewKeyEvent false
                 when (action) {
                     WheelShortcutAction.STEP_UP -> stepActiveByMs(TrimTimeWheelHelper.MS_STEP.toLong())

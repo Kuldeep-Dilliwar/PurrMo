@@ -87,6 +87,7 @@ import com.example.engine.ClipBenchmarkFormatter
 import com.example.engine.ClipBenchmarkStats
 import com.example.engine.MediaExportHelper
 import com.example.engine.SpeedPreset
+import com.example.ui.components.LocalIsTelevisionMode
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.VideoPlayerStage
@@ -94,6 +95,7 @@ import com.example.ui.components.VideoStageCommand
 import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.handHoverCursor
+import com.example.ui.components.purrFocusRing
 import com.example.ui.components.toShortcutKeyOrNull
 import com.example.ui.input.ShortcutKey
 import com.example.ui.input.StudioShortcutResolver
@@ -111,10 +113,15 @@ fun GalleryScreen(
     onSaveToGallery: (SlowMoClipEntity) -> Unit,
     onRenameClip: (Long, String) -> Unit,
     onDeleteClip: (SlowMoClipEntity) -> Unit,
+    onShowSnackbar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isTelevisionMode = LocalIsTelevisionMode.current
     val shareTitle = stringResource(R.string.share_chooser_title)
+    val noShareTip = stringResource(
+        if (isTelevisionMode) R.string.tv_no_share_app_tip else R.string.device_no_share_app_tip,
+    )
 
     var selectedClipId by remember(initialSelectedClipId) { mutableStateOf(initialSelectedClipId) }
     var clipPendingRename by remember { mutableStateOf<SlowMoClipEntity?>(null) }
@@ -132,7 +139,12 @@ fun GalleryScreen(
                 onClearInitialSelectedClip()
             },
             onSaveToGallery = { onSaveToGallery(activeDetailClip) },
-            onShare = { MediaExportHelper.shareClip(context, File(activeDetailClip.filePath), shareTitle) },
+            onShare = {
+                val launched = MediaExportHelper.shareClip(context, File(activeDetailClip.filePath), shareTitle)
+                if (!launched) {
+                    onShowSnackbar(noShareTip)
+                }
+            },
             onRenameClick = { clipPendingRename = activeDetailClip },
             onDeleteClick = { clipPendingDelete = activeDetailClip },
         )
@@ -287,6 +299,7 @@ private fun GalleryEmptyState(
                 shape = CircleShape,
                 modifier = Modifier
                     .height(50.dp)
+                    .purrFocusRing(CircleShape)
                     .handHoverCursor()
                     .testTag("empty_gallery_open_studio_button"),
             ) {
@@ -331,6 +344,7 @@ private fun GalleryClipCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .purrFocusRing(RoundedCornerShape(22.dp))
             .handHoverCursor()
             .clickable(onClick = onPlay)
             .testTag("gallery_clip_card_${clip.id}"),
@@ -561,12 +575,15 @@ private fun ClipDetailPlayerDialog(
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
+    val isTelevisionMode = LocalIsTelevisionMode.current
     var commandSeq by remember { mutableLongStateOf(0L) }
     var stageCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
     val dialogFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        runCatching { dialogFocusRequester.requestFocus() }
+    LaunchedEffect(isTelevisionMode) {
+        if (!isTelevisionMode) {
+            runCatching { dialogFocusRequester.requestFocus() }
+        }
     }
 
     val benchmark = remember(
@@ -732,7 +749,12 @@ private fun ClipDetailPlayerDialog(
                                 onDismiss()
                                 true
                             }
-                            ShortcutKey.SPACE, ShortcutKey.K -> {
+                            ShortcutKey.SPACE,
+                            ShortcutKey.K,
+                            ShortcutKey.MEDIA_PLAY_PAUSE,
+                            ShortcutKey.MEDIA_PLAY,
+                            ShortcutKey.MEDIA_PAUSE,
+                            -> {
                                 commandSeq += 1L
                                 stageCommand = VideoStageCommandEvent(
                                     id = commandSeq,
@@ -740,7 +762,28 @@ private fun ClipDetailPlayerDialog(
                                 )
                                 true
                             }
+                            ShortcutKey.MEDIA_REWIND -> {
+                                commandSeq += 1L
+                                stageCommand = VideoStageCommandEvent(
+                                    id = commandSeq,
+                                    command = VideoStageCommand.SeekRelative(
+                                        -StudioShortcutResolver.SEEK_STEP_NORMAL_MS,
+                                    ),
+                                )
+                                true
+                            }
+                            ShortcutKey.MEDIA_FAST_FORWARD -> {
+                                commandSeq += 1L
+                                stageCommand = VideoStageCommandEvent(
+                                    id = commandSeq,
+                                    command = VideoStageCommand.SeekRelative(
+                                        StudioShortcutResolver.SEEK_STEP_NORMAL_MS,
+                                    ),
+                                )
+                                true
+                            }
                             ShortcutKey.LEFT -> {
+                                if (isTelevisionMode) return@onPreviewKeyEvent false
                                 val delta = if (keyEvent.isShiftPressed) {
                                     -StudioShortcutResolver.SEEK_STEP_FINE_MS
                                 } else {
@@ -754,6 +797,7 @@ private fun ClipDetailPlayerDialog(
                                 true
                             }
                             ShortcutKey.RIGHT -> {
+                                if (isTelevisionMode) return@onPreviewKeyEvent false
                                 val delta = if (keyEvent.isShiftPressed) {
                                     StudioShortcutResolver.SEEK_STEP_FINE_MS
                                 } else {

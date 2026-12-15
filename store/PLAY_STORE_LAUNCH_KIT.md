@@ -40,16 +40,16 @@ KEY FEATURES
 • Purr-cise Time Wheel & Trim Filmstrip: Trim highlights with 50ms precision using live Start and End frame previews, quick clip-length chips, and instant looped playback.
 • Multi-Audio & Soft Subtitle Preservation: Keep all embedded audio tracks with language labels and smooth slow-mo audio time-stretching, plus toggleable MP4 soft subtitles converted cleanly from embedded text tracks.
 • Built-in Render Queue & Benchmarks: Queue multiple clips with priority reordering, run renders in the background with live ETA notifications, and inspect each clip's average processing speed (fps), render time, and frame count in My PurrMo Clips.
-• Phone, Tablet & Desktop Ready: Adapts automatically into a side-by-side two-pane studio on tablets, ChromeOS, and Android desktop windows with full keyboard shortcuts and mouse-wheel controls.
-• Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
+• Phone, Tablet, Android TV & Desktop Ready: Adapts automatically into a side-by-side two-pane studio on tablets, Android TV, Google TV, ChromeOS, and desktop windows with full TV remote D-pad navigation, keyboard shortcuts, and mouse-wheel controls.
+• Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker (with smart TV document-picker fallback) for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
 ```
 
-### Release Notes / What's New (`1.0.2` — 408 / 500 chars)
+### Release Notes / What's New (`1.0.2` — 385 / 500 chars)
 ```text
-PurrMo 1.0.2 — Multi-Phone UI & Android 7–9 Export Polish:
-• Pinned video player badges strictly to top corners so narrow phones & large fonts never overlap playback
-• Fixed dark-mode editor back arrow contrast & single-line Before/After toggle at large font sizes
-• Wrapped Result Card speed/resolution badges cleanly & matched Home highlight card heights
+PurrMo 1.0.2 — Android TV, Mouse & Multi-Phone Polish:
+• Added Android TV & Google TV support with D-pad navigation, TV remote media keys, custom TV banner & smart file-picker fallback
+• Zero-flicker mouse/Waydroid tooltips that never block clicks
+• Pinned player badges cleanly to top corners & fixed dark-mode back arrow contrast
 • Added zero-permission Save As picker on Android 7–9
 ```
 
@@ -81,6 +81,7 @@ Both graphics are saved in `store/` (outside Android app resources so your APK/A
 | :--- | :--- | :--- | :--- |
 | **App Icon** | `store/play_icon_512x512.png` | `512 × 512 px` | 24-bit PNG (full bleed) |
 | **Feature Graphic** | `store/play_feature_graphic_1024x500.png` | `1024 × 500 px` | 24-bit PNG |
+| **Android TV Banner** | `store/play_tv_banner_1280x720.png` | `1280 × 720 px` | 24-bit PNG (16:9 TV Store slot) |
 
 ### Screenshots Checklist (Upload 4–6 Screenshots)
 Take clean screenshots directly from PurrMo on your phone and/or Waydroid (16:9 or 9:16):
@@ -129,3 +130,35 @@ If your Play Console developer account was created after November 2023, Google P
 > 1. Join the Google Group: https://groups.google.com/g/purrmo-testers
 > 2. Opt in & install on Google Play: https://play.google.com/apps/testing/com.aistudio.purrmo.ktnpqr
 > Just keep it installed on your phone for 14 days — thank you so much!
+
+---
+
+## 6. Android TV & Google TV Opt-In Checklist (Play Console)
+
+PurrMo `1.0.2` already includes everything Google Play checks inside the `.aab` (`LEANBACK_LAUNCHER`, optional `android.software.leanback`, optional `touchscreen`, multi-density `android:banner`, 100% pure-Kotlin 64-bit / 16 KB page-size compatibility, TV overscan margins, visible D-pad focus rings, TV remote media keys, and crash-proof video picker fallback).
+
+To unlock installs on your **Android TV / Google TV** from the Play Store website and TV Play Store:
+1. **Upload the `1.0.2` AAB** to your release track in Google Play Console.
+2. **Update Store Listing → Main store listing:**
+   - Ensure the **Full Description** above (which mentions **Android TV**) is saved.
+   - Upload **`store/play_tv_banner_1280x720.png`** in the **Android TV banner** slot.
+   - Upload at least **1 landscape 16:9 screenshot** (e.g., from Waydroid or your TV) in the **Android TV screenshots** slot.
+3. **Opt into the Android TV Form Factor:**
+   - Go to **Test and release → Setup → Advanced settings → Form factors** tab.
+   - Click **+ Add form factor** (or **Add release type**) → select **Android TV**.
+   - Accept the Android TV review policy and publish the TV release track (using the exact same `1.0.2` AAB from your App bundle explorer).
+4. **Wait for Google Play's Android TV review:** Once approved, the Play Store website (`play.google.com`) will show your TV as compatible so you can click **Install on more devices → your TV** directly!
+
+---
+
+## 7. ChromeOS & Windows HPE Developer Emulator Notes
+
+- **ChromeOS (Chromebooks):** PurrMo is 100% pure Kotlin (native `x86_64` & `ARM64` with zero native `.so` restrictions) and declares optional `android.hardware.type.pc` + `android.hardware.touchscreen` so Chromebook users get native raw mouse hover, scroll-wheel controls, and Play Store installs automatically.
+- **Google Play Games on PC (HPE Emulator on Windows):** Google Play's HPE store catalog is strictly **Games-only** (Play Console blocks non-game Apps like *Video Players & Editors* from downloading through the HPE Play Store). If you want to test PurrMo inside your Windows HPE Developer Emulator directly, sideload your built APK via ADB:
+  ```bash
+  adb connect localhost:6520
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+  *(Inside HPE, PurrMo automatically receives native mouse input via `android.hardware.type.pc` and uses **Try Sample Cat Clip** if HPE has no local video picker installed.)*
+
+

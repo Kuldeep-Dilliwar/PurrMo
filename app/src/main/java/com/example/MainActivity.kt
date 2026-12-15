@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -94,13 +95,17 @@ import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.AboutLicensesSheet
 import com.example.ui.components.CatEarBrandMark
 import com.example.ui.components.HardwareInfoBottomSheet
+import com.example.ui.components.LocalIsTelevisionMode
 import com.example.ui.components.PurrMoIcons
 import com.example.ui.components.PurrTooltipBox
+import com.example.ui.components.PurrTooltipHost
 import com.example.ui.components.RenderQueueSheet
 import com.example.ui.components.TrimTimeWheelBottomSheet
 import com.example.ui.components.VideoStageCommand
 import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.handHoverCursor
+import com.example.ui.components.isAndroidTelevision
+import com.example.ui.components.purrFocusRing
 import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.components.toShortcutKeyOrNull
 import com.example.ui.input.StudioShortcutAction
@@ -241,6 +246,7 @@ private fun PurrMoAppShell(
     onConsumeSharedVideo: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isTelevisionMode = remember(context) { isAndroidTelevision(context) }
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val rootFocusRequester = remember { FocusRequester() }
@@ -295,8 +301,15 @@ private fun PurrMoAppShell(
         wheelPickerTarget != null ||
         isRenderBlockingDialogOpen
 
-    LaunchedEffect(hasAnyOverlayOpen, activeTab) {
-        if (!hasAnyOverlayOpen && !isTextInputFocused) {
+    fun showTransientMessage(message: String) {
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(hasAnyOverlayOpen, activeTab, isTelevisionMode) {
+        if (!isTelevisionMode && !hasAnyOverlayOpen && !isTextInputFocused) {
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -352,10 +365,22 @@ private fun PurrMoAppShell(
         BackHandler { activeTab = PurrMoDestination.STUDIO }
     }
 
+    CompositionLocalProvider(LocalIsTelevisionMode provides isTelevisionMode) {
+    PurrTooltipHost(
+        dismissTrigger = Triple(hasAnyOverlayOpen, activeTab, uiState.sourceVideo?.uri),
+        modifier = Modifier.fillMaxSize(),
+    ) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .strawberryMilkAtmosphere()
+            .then(
+                if (isTelevisionMode) {
+                    Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                } else {
+                    Modifier
+                },
+            )
             .focusRequester(rootFocusRequester)
             .focusTarget()
             .onPreviewKeyEvent { keyEvent ->
@@ -367,6 +392,7 @@ private fun PurrMoAppShell(
                     isOnStudioTab = activeTab == PurrMoDestination.STUDIO,
                     hasActiveVideo = uiState.sourceVideo != null,
                     hasOverlayOpen = hasAnyOverlayOpen,
+                    isTelevisionMode = isTelevisionMode,
                 ) ?: return@onPreviewKeyEvent false
 
                 when (action) {
@@ -511,6 +537,7 @@ private fun PurrMoAppShell(
                             IconButton(
                                 onClick = { showAboutSheet = true },
                                 modifier = Modifier
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .handHoverCursor()
                                     .testTag("about_licenses_button"),
                             ) {
@@ -528,6 +555,7 @@ private fun PurrMoAppShell(
                             IconButton(
                                 onClick = viewModel::toggleDarkTheme,
                                 modifier = Modifier
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .handHoverCursor()
                                     .testTag("toggle_theme_button"),
                             ) {
@@ -625,6 +653,7 @@ private fun PurrMoAppShell(
                                 },
                                 label = { Text(stringResource(R.string.nav_studio)) },
                                 modifier = Modifier
+                                    .purrFocusRing(RoundedCornerShape(16.dp))
                                     .handHoverCursor()
                                     .testTag("nav_studio_rail"),
                             )
@@ -651,6 +680,7 @@ private fun PurrMoAppShell(
                                 },
                                 label = { Text(stringResource(R.string.nav_my_clips)) },
                                 modifier = Modifier
+                                    .purrFocusRing(RoundedCornerShape(16.dp))
                                     .handHoverCursor()
                                     .testTag("nav_my_clips_rail"),
                             )
@@ -686,6 +716,7 @@ private fun PurrMoAppShell(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp, vertical = 6.dp)
+                                .purrFocusRing(RoundedCornerShape(20.dp))
                                 .handHoverCursor()
                                 .clickable { showQueueSheet = true }
                                 .testTag("background_render_banner"),
@@ -786,6 +817,7 @@ private fun PurrMoAppShell(
                                 onDispatchPlayerCommand = ::dispatchPlayerCommand,
                                 onTextInputFocusChanged = { focused -> isTextInputFocused = focused },
                                 renderShortcutSignal = renderShortcutSignal,
+                                onShowSnackbar = ::showTransientMessage,
                             )
 
                             PurrMoDestination.MY_CLIPS -> GalleryScreen(
@@ -796,6 +828,7 @@ private fun PurrMoAppShell(
                                 onSaveToGallery = ::handleSaveToGallery,
                                 onRenameClip = viewModel::renameClip,
                                 onDeleteClip = viewModel::deleteClip,
+                                onShowSnackbar = ::showTransientMessage,
                             )
                         }
                     }
@@ -858,5 +891,7 @@ private fun PurrMoAppShell(
                 onDismiss = { wheelPickerTarget = null },
             )
         }
+    }
+    }
     }
 }

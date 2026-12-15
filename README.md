@@ -193,7 +193,7 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 
 ### 1. Automatic Build, Test & Release Notes Sync on Every Push to `main`
 - Sets up **JDK 21**, **Android SDK (API 36.1)**, and **Gradle 9.3.1** in headless CI mode.
-- Runs all **18 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
+- Runs all **20 PurrMo unit test suites** plus **Android Lint (`lintDebug`)**:
   - `DenseOpticalFlowTest`
   - `ZeroCopyGpuConfigTest`
   - `RenderEngineAndThermalTest`
@@ -210,6 +210,8 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
   - `FrameRateSchedulerTest`
   - `DeviceHardwareInspectorTest`
   - `StudioDesktopInputTest`
+  - `PurrTooltipPlacementTest`
+  - `TvSupportAndPickerTest`
   - `ClipStorageSecurityTest`
   - `OpenSourceLicensesTest`
 - Verifies the full Android build and cleanly refreshes the rolling **`latest`** GitHub Release pointing Android users directly to the **2-step Google Play Early Access** opt-in (pausing public sideload `.apk` uploads by default so installs count toward Google Play's 12-tester launch milestone).
@@ -217,11 +219,11 @@ This repository includes a ready-to-run GitHub Actions workflow at **`.github/wo
 ### 2. Publishing a Permanent Versioned Release
 - **Option A — Push a version tag**:
   ```bash
-  git tag v1.0.1
-  git push origin v1.0.1
+  git tag v1.0.2
+  git push origin v1.0.2
   ```
 - **Option B — One-click manual release**:
-  Go to **GitHub → Actions → PurrMo Android CI & Google Play Release → Run workflow**, enter a tag like `v1.0.1`, keep **Publish a public GitHub Release** checked (and leave **Also attach direct sideload APK** unchecked unless you explicitly want a direct GitHub APK asset), and click **Run workflow**.
+  Go to **GitHub → Actions → PurrMo Android CI & Google Play Release → Run workflow**, enter a tag like `v1.0.2`, keep **Publish a public GitHub Release** checked (and leave **Also attach direct sideload APK** unchecked unless you explicitly want a direct GitHub APK asset), and click **Run workflow**.
 
 ### 3. Optional: Signed Production Release APK & Play Store AAB
 When you want CI to also produce a locally signed release APK and `.aab` bundle via GitHub Actions, add these three secrets under **GitHub Repository → Settings → Secrets and variables → Actions**:
@@ -241,7 +243,7 @@ Once configured, CI automatically builds an R8-minified signed **release APK** a
 Requires **JDK 21**, **Android SDK (compileSdk 36.1)**, and **Gradle 9.3.1**.
 
 ```bash
-# Run all 18 PurrMo unit test suites
+# Run all 20 PurrMo unit test suites
 gradle :app:testDebugUnitTest \
   --tests "com.example.DenseOpticalFlowTest" \
   --tests "com.example.ZeroCopyGpuConfigTest" \
@@ -259,6 +261,8 @@ gradle :app:testDebugUnitTest \
   --tests "com.example.FrameRateSchedulerTest" \
   --tests "com.example.DeviceHardwareInspectorTest" \
   --tests "com.example.StudioDesktopInputTest" \
+  --tests "com.example.PurrTooltipPlacementTest" \
+  --tests "com.example.TvSupportAndPickerTest" \
   --tests "com.example.ClipStorageSecurityTest" \
   --tests "com.example.OpenSourceLicensesTest"
 
@@ -270,6 +274,14 @@ gradle :app:assembleDebug
 ```
 
 The generated APK will be output at `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Testing on ChromeOS, Waydroid & Windows HPE Developer Emulator
+- **ChromeOS & Waydroid:** PurrMo is 100% pure Kotlin (`x86_64` & `ARM64` native) and declares optional `android.hardware.type.pc` for native raw mouse hover, scroll-wheel, and click accuracy without touch-emulation quirks.
+- **Google Play Games on PC (HPE Developer Emulator):** Google Play restricts the HPE Play Store strictly to **Games**, so non-game Apps cannot download via HPE's Play Store. To test PurrMo locally inside your Windows HPE emulator, sideload via ADB:
+  ```bash
+  adb connect localhost:6520
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
 
 ---
 

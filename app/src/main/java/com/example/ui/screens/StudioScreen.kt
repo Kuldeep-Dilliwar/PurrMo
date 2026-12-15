@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -39,7 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +78,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -104,9 +106,9 @@ import com.example.engine.TargetFpsPreset
 import com.example.engine.TrimBoundTarget
 import com.example.ui.components.CustomFpsSelectorCard
 import com.example.ui.components.HardwareStatusPill
+import com.example.ui.components.LocalIsTelevisionMode
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
-import com.example.ui.components.PurrTooltipBox
 import com.example.ui.components.RenderProgressDialog
 import com.example.ui.components.TrimFilmstripBar
 import com.example.ui.components.VideoPlayerStage
@@ -114,7 +116,9 @@ import com.example.ui.components.VideoStageCommand
 import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.handHoverCursor
+import com.example.ui.components.purrFocusRing
 import com.example.ui.input.StudioShortcutResolver
+import com.example.ui.input.TvVideoPickerStrategy
 import com.example.ui.viewmodel.PreviewMode
 import com.example.ui.viewmodel.RenderState
 import com.example.ui.viewmodel.StudioUiState
@@ -154,10 +158,18 @@ fun StudioScreen(
     onDispatchPlayerCommand: (VideoStageCommand) -> Unit = {},
     onTextInputFocusChanged: (Boolean) -> Unit = {},
     renderShortcutSignal: Long = 0L,
+    onShowSnackbar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isTelevisionMode = LocalIsTelevisionMode.current
     val shareTitle = stringResource(R.string.share_chooser_title)
+    val noPickerTip = stringResource(
+        if (isTelevisionMode) R.string.tv_no_video_picker_tip else R.string.device_no_video_picker_tip,
+    )
+    val noShareTip = stringResource(
+        if (isTelevisionMode) R.string.tv_no_share_app_tip else R.string.device_no_share_app_tip,
+    )
 
     var pendingRenderAfterPermission by remember { mutableStateOf(false) }
 
@@ -199,10 +211,77 @@ fun StudioScreen(
         },
     )
 
-    val launchVideoPicker = {
-        videoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+    val openDocumentVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                onPickVideo(uri)
+            }
+        },
+    )
+
+    val getContentVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri ->
+            if (uri != null) onPickVideo(uri)
+        },
+    )
+
+    val launchVideoPicker: () -> Unit = {
+        val pm = context.packageManager
+        val isPhotoPickerAvailable = runCatching {
+            ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
+        }.getOrDefault(false)
+        val canOpenDocument = runCatching {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "video/*"
+            }.resolveActivity(pm) != null
+        }.getOrDefault(false)
+        val canGetContent = runCatching {
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "video/*"
+            }.resolveActivity(pm) != null
+        }.getOrDefault(false)
+
+        val strategies = StudioShortcutResolver.resolveVideoPickerFallbackOrder(
+            isTelevisionMode = isTelevisionMode,
+            isPhotoPickerAvailable = isPhotoPickerAvailable,
+            canOpenDocument = canOpenDocument,
+            canGetContent = canGetContent,
         )
+
+        var launched = false
+        for (strategy in strategies) {
+            if (launched) break
+            launched = when (strategy) {
+                TvVideoPickerStrategy.PHOTO_PICKER -> runCatching {
+                    videoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+                    )
+                    true
+                }.getOrDefault(false)
+                TvVideoPickerStrategy.OPEN_DOCUMENT -> runCatching {
+                    openDocumentVideoLauncher.launch(arrayOf("video/*"))
+                    true
+                }.getOrDefault(false)
+                TvVideoPickerStrategy.GET_CONTENT -> runCatching {
+                    getContentVideoLauncher.launch("video/*")
+                    true
+                }.getOrDefault(false)
+                TvVideoPickerStrategy.UNAVAILABLE -> false
+            }
+        }
+        if (!launched) {
+            onShowSnackbar(noPickerTip)
+        }
     }
 
     if (uiState.renderState is RenderState.Rendering && !uiState.isRenderDialogMinimized) {
@@ -253,7 +332,10 @@ fun StudioScreen(
                 onDismissError = onDismissError,
                 onSaveToGallery = onSaveToGallery,
                 onShareClip = { clip ->
-                    MediaExportHelper.shareClip(context, File(clip.filePath), shareTitle)
+                    val launched = MediaExportHelper.shareClip(context, File(clip.filePath), shareTitle)
+                    if (!launched) {
+                        onShowSnackbar(noShareTip)
+                    }
                 },
                 onOpenHardwareInfo = onOpenHardwareInfo,
                 playerCommand = playerCommand,
@@ -274,6 +356,15 @@ private fun StudioZeroStateHero(
     onOpenGalleryTab: () -> Unit,
     onSelectRecentClip: (SlowMoClipEntity) -> Unit,
 ) {
+    val isTelevisionMode = LocalIsTelevisionMode.current
+    val primaryPickFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isTelevisionMode) {
+        if (isTelevisionMode) {
+            runCatching { primaryPickFocusRequester.requestFocus() }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -368,6 +459,8 @@ private fun StudioZeroStateHero(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
+                                .focusRequester(primaryPickFocusRequester)
+                                .purrFocusRing(RoundedCornerShape(50))
                                 .handHoverCursor(enabled = !isLoadingVideo && !isGeneratingSample)
                                 .testTag("pick_video_button"),
                         ) {
@@ -400,6 +493,7 @@ private fun StudioZeroStateHero(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
+                                .purrFocusRing(RoundedCornerShape(50))
                                 .handHoverCursor(enabled = !isLoadingVideo && !isGeneratingSample)
                                 .testTag("try_sample_clip_button"),
                         ) {
@@ -596,6 +690,7 @@ private fun RecentClipCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .width(142.dp)
+            .purrFocusRing(RoundedCornerShape(20.dp))
             .handHoverCursor()
             .clickable(onClick = onClick)
             .testTag("recent_clip_card_${clip.id}"),
@@ -1070,6 +1165,7 @@ private fun StudioEditorContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .testTag("result_save_gallery_button"),
                             ) {
                                 Icon(
@@ -1099,6 +1195,7 @@ private fun StudioEditorContent(
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
                                     .height(48.dp)
+                                    .purrFocusRing(RoundedCornerShape(50))
                                     .testTag("result_share_button"),
                             ) {
                                 Icon(
@@ -1202,6 +1299,7 @@ private fun StudioEditorContent(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .purrFocusRing(RoundedCornerShape(20.dp))
                                     .testTag("speed_preset_${preset.name.lowercase()}"),
                             ) {
                                 Column(
@@ -1345,6 +1443,7 @@ private fun StudioEditorContent(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .purrFocusRing(RoundedCornerShape(18.dp))
                                     .testTag("target_fps_${preset.name.lowercase()}"),
                             ) {
                                 Column(
@@ -1453,6 +1552,7 @@ private fun StudioEditorContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .purrFocusRing(CircleShape)
                                     .testTag("smoothness_${preset.name.lowercase()}"),
                             )
                         }
@@ -1541,6 +1641,7 @@ private fun StudioEditorContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 56.dp)
+                                    .purrFocusRing(RoundedCornerShape(18.dp))
                                     .testTag("render_engine_${mode.name.lowercase()}"),
                             ) {
                                 Column(
@@ -1665,6 +1766,7 @@ private fun StudioEditorContent(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 52.dp)
+                                                .purrFocusRing(RoundedCornerShape(16.dp))
                                                 .testTag("gpu_thermal_${thermal.name.lowercase()}"),
                                         ) {
                                             Column(
@@ -1795,6 +1897,7 @@ private fun StudioEditorContent(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .purrFocusRing(RoundedCornerShape(18.dp))
                                     .testTag("output_quality_${preset.name.lowercase()}"),
                             ) {
                                 Column(
@@ -2041,35 +2144,34 @@ private fun StudioEditorContent(
             else ->
                 "${stringResource(R.string.action_create_purrmo)} · ${uiState.speedPreset.label} · ${uiState.outputQuality.displayName}"
         }
-        PurrTooltipBox(tooltipText = stringResource(R.string.tooltip_render_start)) {
-            Button(
-                onClick = onStartRender,
-                enabled = !uiState.isLoadingVideo,
-                shape = RoundedCornerShape(50),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .handHoverCursor(enabled = !uiState.isLoadingVideo)
-                    .testTag("create_purrmo_button"),
-            ) {
-                Icon(
-                    imageVector = if (isQueueActive) {
-                        PurrMoIcons.PlaylistAdd
-                    } else {
-                        PurrMoIcons.AutoAwesome
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = primaryCtaLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Button(
+            onClick = onStartRender,
+            enabled = !uiState.isLoadingVideo,
+            shape = RoundedCornerShape(50),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .purrFocusRing(RoundedCornerShape(50))
+                .handHoverCursor(enabled = !uiState.isLoadingVideo)
+                .testTag("create_purrmo_button"),
+        ) {
+            Icon(
+                imageVector = if (isQueueActive) {
+                    PurrMoIcons.PlaylistAdd
+                } else {
+                    PurrMoIcons.AutoAwesome
+                },
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = primaryCtaLabel,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         }
 
@@ -2168,6 +2270,7 @@ private fun StudioEditorHeaderBar(
         IconButton(
             onClick = onBackToHome,
             modifier = Modifier
+                .purrFocusRing(CircleShape)
                 .handHoverCursor()
                 .testTag("editor_back_button"),
         ) {
@@ -2227,35 +2330,31 @@ private fun StudioEditorHeaderBar(
             }
         }
 
-        PurrTooltipBox(
-            tooltipText = stringResource(R.string.tooltip_change_video),
-            modifier = Modifier.wrapContentSize(),
+        FilledTonalButton(
+            onClick = onChangeVideo,
+            shape = CircleShape,
+            contentPadding = PaddingValues(
+                horizontal = if (isCompactLandscape) 12.dp else 14.dp,
+                vertical = if (isCompactLandscape) 6.dp else 8.dp,
+            ),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .purrFocusRing(CircleShape)
+                .handHoverCursor()
+                .testTag("change_video_button"),
         ) {
-            FilledTonalButton(
-                onClick = onChangeVideo,
-                shape = CircleShape,
-                contentPadding = PaddingValues(
-                    horizontal = if (isCompactLandscape) 12.dp else 14.dp,
-                    vertical = if (isCompactLandscape) 6.dp else 8.dp,
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .handHoverCursor()
-                    .testTag("change_video_button"),
-            ) {
-                Icon(
-                    imageVector = PurrMoIcons.SwapHoriz,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.action_change_video),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            Icon(
+                imageVector = PurrMoIcons.SwapHoriz,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.action_change_video),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

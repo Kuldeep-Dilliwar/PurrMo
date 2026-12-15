@@ -17,6 +17,21 @@ enum class ShortcutKey {
     ENTER,
     ESCAPE,
     TAB,
+    MEDIA_PLAY_PAUSE,
+    MEDIA_PLAY,
+    MEDIA_PAUSE,
+    MEDIA_REWIND,
+    MEDIA_FAST_FORWARD,
+}
+
+/**
+ * Zero-permission video picker cascade steps for phones, tablets, Waydroid, and Android TV.
+ */
+enum class TvVideoPickerStrategy {
+    PHOTO_PICKER,
+    OPEN_DOCUMENT,
+    GET_CONTENT,
+    UNAVAILABLE,
 }
 
 enum class StudioShortcutAction {
@@ -75,6 +90,7 @@ object StudioShortcutResolver {
         ShortcutGuideEntry("Ctrl + Enter", "Start rendering (or add to queue)"),
         ShortcutGuideEntry("Esc", "Close active sheet, dialog, or player"),
         ShortcutGuideEntry("Scroll Wheel", "Adjust Time Wheel, Custom FPS, or scrub trim"),
+        ShortcutGuideEntry("TV Remote", "D-pad navigates · Play/Pause, RW & FF control video"),
     )
 
     /**
@@ -96,6 +112,7 @@ object StudioShortcutResolver {
         isOnStudioTab: Boolean = true,
         hasActiveVideo: Boolean = false,
         hasOverlayOpen: Boolean = false,
+        isTelevisionMode: Boolean = false,
     ): StudioShortcutAction? {
         if (key == null) return null
 
@@ -110,6 +127,17 @@ object StudioShortcutResolver {
         if (isTextInputFocused || hasOverlayOpen) return null
         if (!isOnStudioTab || !hasActiveVideo) return null
 
+        // Dedicated TV remote / media keyboard keys always control playback cleanly
+        when (key) {
+            ShortcutKey.MEDIA_PLAY_PAUSE,
+            ShortcutKey.MEDIA_PLAY,
+            ShortcutKey.MEDIA_PAUSE,
+            -> return StudioShortcutAction.TOGGLE_PLAY_PAUSE
+            ShortcutKey.MEDIA_REWIND -> return StudioShortcutAction.SEEK_BACKWARD
+            ShortcutKey.MEDIA_FAST_FORWARD -> return StudioShortcutAction.SEEK_FORWARD
+            else -> Unit
+        }
+
         if (isCtrlOrMetaPressed) {
             return if (key == ShortcutKey.ENTER) {
                 StudioShortcutAction.START_RENDER
@@ -120,12 +148,17 @@ object StudioShortcutResolver {
 
         return when (key) {
             ShortcutKey.SPACE, ShortcutKey.K -> StudioShortcutAction.TOGGLE_PLAY_PAUSE
-            ShortcutKey.LEFT -> if (isShiftPressed) {
+            // On Android TV, leave D-pad Left/Right free for focus traversal across buttons & cards
+            ShortcutKey.LEFT -> if (isTelevisionMode) {
+                null
+            } else if (isShiftPressed) {
                 StudioShortcutAction.SEEK_BACKWARD_FINE
             } else {
                 StudioShortcutAction.SEEK_BACKWARD
             }
-            ShortcutKey.RIGHT -> if (isShiftPressed) {
+            ShortcutKey.RIGHT -> if (isTelevisionMode) {
+                null
+            } else if (isShiftPressed) {
                 StudioShortcutAction.SEEK_FORWARD_FINE
             } else {
                 StudioShortcutAction.SEEK_FORWARD
@@ -138,26 +171,68 @@ object StudioShortcutResolver {
     }
 
     /**
-     * Resolves keyboard navigation inside the Purr-cise Time Wheel overlay.
+     * Resolves keyboard/remote navigation inside the Purr-cise Time Wheel overlay.
+     * On Android TV, D-pad arrows & Enter stay free for standard button focus traversal so users
+     * can reach Start/End tabs, quick-duration chips, Cancel, and Apply effortlessly.
      */
     fun resolveWheelKey(
         key: ShortcutKey?,
         isShiftPressed: Boolean = false,
-    ): WheelShortcutAction? = when (key) {
-        ShortcutKey.UP, ShortcutKey.RIGHT -> if (isShiftPressed) {
-            WheelShortcutAction.STEP_UP_COARSE
-        } else {
-            WheelShortcutAction.STEP_UP
+        isTelevisionMode: Boolean = false,
+    ): WheelShortcutAction? {
+        if (key == null) return null
+        if (key == ShortcutKey.ESCAPE) return WheelShortcutAction.DISMISS
+        if (isTelevisionMode) {
+            return when (key) {
+                ShortcutKey.MEDIA_FAST_FORWARD -> WheelShortcutAction.STEP_UP_COARSE
+                ShortcutKey.MEDIA_REWIND -> WheelShortcutAction.STEP_DOWN_COARSE
+                else -> null
+            }
         }
-        ShortcutKey.DOWN, ShortcutKey.LEFT -> if (isShiftPressed) {
-            WheelShortcutAction.STEP_DOWN_COARSE
-        } else {
-            WheelShortcutAction.STEP_DOWN
+        return when (key) {
+            ShortcutKey.UP, ShortcutKey.RIGHT -> if (isShiftPressed) {
+                WheelShortcutAction.STEP_UP_COARSE
+            } else {
+                WheelShortcutAction.STEP_UP
+            }
+            ShortcutKey.DOWN, ShortcutKey.LEFT -> if (isShiftPressed) {
+                WheelShortcutAction.STEP_DOWN_COARSE
+            } else {
+                WheelShortcutAction.STEP_DOWN
+            }
+            ShortcutKey.TAB -> WheelShortcutAction.SWITCH_TARGET
+            ShortcutKey.ENTER -> WheelShortcutAction.APPLY
+            else -> null
         }
-        ShortcutKey.TAB -> WheelShortcutAction.SWITCH_TARGET
-        ShortcutKey.ENTER -> WheelShortcutAction.APPLY
-        ShortcutKey.ESCAPE -> WheelShortcutAction.DISMISS
-        else -> null
+    }
+
+    /**
+     * Computes the ordered zero-permission video picker cascade:
+     * - On phones/tablets/Waydroid: Android Photo Picker first, then OpenDocument, then GetContent.
+     * - On Android TV / Google TV: OpenDocument first (supports USB drives & TV file managers),
+     *   then Photo Picker, then GetContent.
+     * - If none are resolvable on stripped TV firmware, returns [TvVideoPickerStrategy.UNAVAILABLE].
+     */
+    fun resolveVideoPickerFallbackOrder(
+        isTelevisionMode: Boolean,
+        isPhotoPickerAvailable: Boolean,
+        canOpenDocument: Boolean,
+        canGetContent: Boolean,
+    ): List<TvVideoPickerStrategy> {
+        val candidates = if (isTelevisionMode) {
+            buildList {
+                if (canOpenDocument) add(TvVideoPickerStrategy.OPEN_DOCUMENT)
+                if (isPhotoPickerAvailable) add(TvVideoPickerStrategy.PHOTO_PICKER)
+                if (canGetContent) add(TvVideoPickerStrategy.GET_CONTENT)
+            }
+        } else {
+            buildList {
+                if (isPhotoPickerAvailable) add(TvVideoPickerStrategy.PHOTO_PICKER)
+                if (canOpenDocument) add(TvVideoPickerStrategy.OPEN_DOCUMENT)
+                if (canGetContent) add(TvVideoPickerStrategy.GET_CONTENT)
+            }
+        }
+        return candidates.ifEmpty { listOf(TvVideoPickerStrategy.UNAVAILABLE) }
     }
 
     /**

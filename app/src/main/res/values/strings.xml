@@ -227,9 +227,9 @@
     <string name="studio_importing_shared">Importing video into Studio…</string>
     <string name="action_render_busy">Waiting for current PurrMo to finish…</string>
 
-    <!-- Keyboard & Mouse Shortcuts (PC / Waydroid / Emulator) -->
-    <string name="about_section_shortcuts">Keyboard &amp; Mouse Shortcuts (PC / Waydroid)</string>
-    <string name="about_shortcuts_subtitle">Works automatically with physical keyboards, mice, tablets, and Waydroid.</string>
+    <!-- Keyboard, Mouse & TV Remote Shortcuts -->
+    <string name="about_section_shortcuts">Keyboard, Mouse &amp; TV Remote</string>
+    <string name="about_shortcuts_subtitle">Works automatically with Android TV remotes, keyboards, mice, tablets, and Waydroid.</string>
     <string name="tooltip_about_licenses">About, Shortcuts &amp; Licenses</string>
     <string name="tooltip_toggle_theme">Switch Light / Velvet Berry Theme</string>
     <string name="tooltip_play_pause">Play / Pause (Space or K)</string>
@@ -240,6 +240,10 @@
     <string name="tooltip_mute_toggle">Toggle soundtrack mute (M)</string>
     <string name="snackbar_shortcut_trim_in">Trim Start (In) set to %1$s</string>
     <string name="snackbar_shortcut_trim_out">Trim End (Out) set to %1$s</string>
+    <string name="tv_no_video_picker_tip">No video file picker found on this TV. Try Sample Cat Clip, or install a TV file manager to browse local/USB videos!</string>
+    <string name="tv_no_share_app_tip">No Share app is installed on this TV. Use Save to Device to keep your PurrMo clip locally!</string>
+    <string name="device_no_video_picker_tip">No video picker found on this device. Try Sample Cat Clip, or share a video file into PurrMo!</string>
+    <string name="device_no_share_app_tip">No Share app is available on this device. Use Save to Device to keep your PurrMo clip locally!</string>
 
     <!-- Errors -->
     <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>

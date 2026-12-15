@@ -399,6 +399,7 @@ fun TrimFilmstripBar(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .purrFocusRing(RoundedCornerShape(50))
                             .handHoverCursor()
                             .testTag("trim_reset_button"),
                     ) {
@@ -490,6 +491,7 @@ private fun TrimTimePillButton(
         ),
         modifier = modifier
             .heightIn(min = 48.dp)
+            .purrFocusRing(RoundedCornerShape(50))
             .handHoverCursor(enabled = enabled)
             .semantics { contentDescription = "$contentDesc ($timeText)" },
     ) {

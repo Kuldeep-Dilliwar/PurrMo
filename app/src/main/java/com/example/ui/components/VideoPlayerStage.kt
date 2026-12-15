@@ -822,6 +822,7 @@ fun VideoPlayerStage(
                     color = Color(0xCC26141D),
                     modifier = Modifier
                         .size(48.dp)
+                        .purrFocusRing(CircleShape)
                         .handHoverCursor()
                         .testTag("player_play_pause_button"),
                 ) {

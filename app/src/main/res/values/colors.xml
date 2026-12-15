@@ -2,4 +2,6 @@
 <resources>
     <!-- Strawberry Milk cold-launch window color to eliminate white/black flash on startup -->
     <color name="purrmo_launch_background">#FFF8FA</color>
+    <!-- Strawberry Berry primary color for Android 12+ TV expanding-circle launch transition -->
+    <color name="purrmo_tv_launch_primary">#D84B7E</color>
 </resources>
