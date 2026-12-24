@@ -293,9 +293,10 @@ object RenderServiceController {
      * Synchronously cancels the active clip, clears all queued clips, updates UI state, and
      * dismisses the ongoing progress notification so late callbacks cannot resurrect Cancel.
      */
-    internal fun abortBatchSynchronously(appContext: Context, terminalState: RenderState) {
+    internal fun abortBatchSynchronously(appContext: Context, terminalState: RenderState): Long {
+        val cancelledGen: Long
         synchronized(lock) {
-            cancelCoordinator.cancelAll(activeJobInternal?.jobId)
+            cancelledGen = cancelCoordinator.cancelAll(activeJobInternal?.jobId)
             pendingQueueInternal.clear()
             activeJobInternal = null
             activeProgressInternal = null
@@ -304,6 +305,7 @@ object RenderServiceController {
             _renderState.value = terminalState
         }
         PurrMoNotifications.cancelProgressNotification(appContext)
+        return cancelledGen
     }
 
     /**
@@ -311,13 +313,14 @@ object RenderServiceController {
      */
     fun cancelAll(context: Context) {
         val appContext = context.applicationContext
-        abortBatchSynchronously(appContext, RenderState.Idle)
+        val cancelledGen = abortBatchSynchronously(appContext, RenderState.Idle)
         fallbackDrainJob?.cancel()
         fallbackDrainJob = null
 
         if (isServiceActive.get()) {
             val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
                 action = SlowMoRenderService.ACTION_CANCEL_ALL
+                putExtra(SlowMoRenderService.EXTRA_CANCEL_GENERATION, cancelledGen)
             }
             runCatching { appContext.startService(intent) }
         } else {
@@ -466,6 +469,8 @@ object RenderServiceController {
     internal fun hasActiveJob(): Boolean = synchronized(lock) {
         activeJobInternal != null
     }
+
+    internal fun hasActiveFallbackDrain(): Boolean = fallbackDrainJob?.isActive == true
 
     internal fun runInProcessQueueFallback(appContext: Context) {
         if (isDrainLoopRunning.getAndSet(true)) return
@@ -707,10 +712,13 @@ class SlowMoRenderService : Service() {
             }
 
             ACTION_CANCEL_ALL -> {
-                RenderServiceController.abortBatchSynchronously(applicationContext, RenderState.Idle)
-                drainJob?.cancel()
-                notifUpdateJob?.cancel()
-                finishServiceCleanly()
+                val targetGen = intent.getLongExtra(EXTRA_CANCEL_GENERATION, -1L)
+                if (RenderServiceController.cancelCoordinator.shouldAbortBatchForGeneration(targetGen)) {
+                    RenderServiceController.abortBatchSynchronously(applicationContext, RenderState.Idle)
+                    drainJob?.cancel()
+                    notifUpdateJob?.cancel()
+                    finishServiceCleanly()
+                }
                 return START_NOT_STICKY
             }
 
@@ -957,18 +965,21 @@ class SlowMoRenderService : Service() {
 
     override fun onDestroy() {
         RenderServiceController.isServiceActive.set(false)
-        RenderServiceController.isDrainLoopRunning.set(false)
-        val currentState = RenderServiceController.renderState.value
-        if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
-            val terminal = when (currentState) {
-                is RenderState.Completed,
-                is RenderState.Error,
-                -> currentState
-                else -> RenderState.Idle
+        val fallbackActive = RenderServiceController.hasActiveFallbackDrain()
+        if (!fallbackActive) {
+            RenderServiceController.isDrainLoopRunning.set(false)
+            val currentState = RenderServiceController.renderState.value
+            if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
+                val terminal = when (currentState) {
+                    is RenderState.Completed,
+                    is RenderState.Error,
+                    -> currentState
+                    else -> RenderState.Idle
+                }
+                RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
+            } else {
+                PurrMoNotifications.cancelProgressNotification(applicationContext)
             }
-            RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
-        } else {
-            PurrMoNotifications.cancelProgressNotification(applicationContext)
         }
         drainJob?.cancel()
         notifUpdateJob?.cancel()
@@ -985,5 +996,6 @@ class SlowMoRenderService : Service() {
         const val ACTION_REFRESH_QUEUE = "com.example.action.REFRESH_SLOWMO_QUEUE"
         const val ACTION_CANCEL_CURRENT = "com.example.action.CANCEL_CURRENT_SLOWMO"
         const val ACTION_CANCEL_ALL = "com.example.action.CANCEL_ALL_SLOWMO"
+        const val EXTRA_CANCEL_GENERATION = "extra_cancel_generation"
     }
 }

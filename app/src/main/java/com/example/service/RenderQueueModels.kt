@@ -159,6 +159,19 @@ class RenderCancelCoordinator {
         currentGeneration <= cancelledThroughGeneration
     }
 
+    fun currentBatchGeneration(): Long = synchronized(lock) {
+        currentGeneration
+    }
+
+    /**
+     * Returns true when a cancel-all intent should abort the current batch.
+     * Negative generation means an untagged external trigger (e.g., notification Cancel button)
+     * that should always cancel whatever batch is currently active.
+     */
+    fun shouldAbortBatchForGeneration(targetGeneration: Long): Boolean = synchronized(lock) {
+        targetGeneration < 0L || targetGeneration >= currentGeneration
+    }
+
     fun isJobCancelled(
         jobId: Long,
         batchGeneration: Long,

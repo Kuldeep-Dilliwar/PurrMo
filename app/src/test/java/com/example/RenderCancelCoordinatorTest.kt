@@ -154,4 +154,19 @@ class RenderCancelCoordinatorTest {
             resolveCancelCurrentOutcome(hasActiveJob = true, pendingCount = 1),
         )
     }
+
+    @Test
+    fun staleCancelAllGenerationDoesNotAbortNewerBatch() {
+        val coordinator = RenderCancelCoordinator()
+        val gen1 = coordinator.beginNewBatch()
+        assertEquals(gen1, coordinator.currentBatchGeneration())
+        assertTrue(coordinator.shouldAbortBatchForGeneration(gen1))
+        assertTrue(coordinator.shouldAbortBatchForGeneration(-1L))
+
+        val gen2 = coordinator.beginNewBatch()
+        assertEquals(gen2, coordinator.currentBatchGeneration())
+        assertFalse(coordinator.shouldAbortBatchForGeneration(gen1))
+        assertTrue(coordinator.shouldAbortBatchForGeneration(gen2))
+        assertTrue(coordinator.shouldAbortBatchForGeneration(-1L))
+    }
 }
