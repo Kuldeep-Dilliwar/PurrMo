@@ -87,6 +87,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ClipRepository
 import com.example.data.PurrMoDatabase
+import com.example.data.SlowMoClipEntity
 import com.example.engine.IncomingVideoRequest
 import com.example.engine.MediaExportHelper
 import com.example.engine.SharedVideoIntentParser
@@ -115,13 +116,17 @@ import com.example.ui.components.strawberryMilkAtmosphere
 import com.example.ui.components.toShortcutKeyOrNull
 import com.example.ui.input.StudioShortcutAction
 import com.example.ui.input.StudioShortcutResolver
+import com.example.ui.screens.ClipDetailPlayerOverlay
+import com.example.ui.screens.DeleteClipConfirmDialog
 import com.example.ui.screens.GalleryScreen
+import com.example.ui.screens.RenameClipDialog
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.PurrMoTheme
 import com.example.ui.viewmodel.PurrMoViewModel
 import com.example.ui.viewmodel.RenderState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.roundToInt
 
 enum class PurrMoDestination {
@@ -258,6 +263,8 @@ private fun PurrMoAppShell(
 
     var activeTab by rememberSaveable { mutableStateOf(PurrMoDestination.STUDIO) }
     var pendingDetailClipId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var clipPendingRename by remember { mutableStateOf<SlowMoClipEntity?>(null) }
+    var clipPendingDelete by remember { mutableStateOf<SlowMoClipEntity?>(null) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showAboutSheet by rememberSaveable { mutableStateOf(false) }
     var showHardwareInfoSheet by rememberSaveable { mutableStateOf(false) }
@@ -268,8 +275,11 @@ private fun PurrMoAppShell(
     var playerCommandSeq by remember { mutableLongStateOf(0L) }
     var playerCommand by remember { mutableStateOf<VideoStageCommandEvent?>(null) }
     var renderShortcutSignal by remember { mutableLongStateOf(0L) }
-    var pendingDocumentExportClip by remember { mutableStateOf<com.example.data.SlowMoClipEntity?>(null) }
+    var pendingDocumentExportClip by remember { mutableStateOf<SlowMoClipEntity?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val activeDetailClip = remember(savedClips, pendingDetailClipId) {
+        savedClips.firstOrNull { it.id == pendingDetailClipId }
+    }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),
@@ -305,6 +315,9 @@ private fun PurrMoAppShell(
         showAboutSheet ||
         showHardwareInfoSheet ||
         wheelPickerTarget != null ||
+        activeDetailClip != null ||
+        clipPendingRename != null ||
+        clipPendingDelete != null ||
         fullscreenRequest != null ||
         isRenderBlockingDialogOpen
 
@@ -405,6 +418,9 @@ private fun PurrMoAppShell(
                 when (action) {
                     StudioShortcutAction.DISMISS -> {
                         when {
+                            clipPendingDelete != null -> clipPendingDelete = null
+                            clipPendingRename != null -> clipPendingRename = null
+                            activeDetailClip != null -> pendingDetailClipId = null
                             wheelPickerTarget != null -> wheelPickerTarget = null
                             showHardwareInfoSheet -> showHardwareInfoSheet = false
                             showAboutSheet -> showAboutSheet = false
@@ -840,15 +856,11 @@ private fun PurrMoAppShell(
 
                             PurrMoDestination.MY_CLIPS -> GalleryScreen(
                                 clips = savedClips,
-                                initialSelectedClipId = pendingDetailClipId,
-                                onClearInitialSelectedClip = { pendingDetailClipId = null },
+                                onSelectClip = { clip -> pendingDetailClipId = clip.id },
                                 onGoToStudio = { activeTab = PurrMoDestination.STUDIO },
                                 onSaveToGallery = ::handleSaveToGallery,
-                                onRenameClip = viewModel::renameClip,
-                                onDeleteClip = viewModel::deleteClip,
-                                onOpenFullscreen = { req -> fullscreenRequest = req },
-                                isFullscreenActive = fullscreenRequest != null,
-                                onShowSnackbar = ::showTransientMessage,
+                                onRequestRenameClip = { clip -> clipPendingRename = clip },
+                                onRequestDeleteClip = { clip -> clipPendingDelete = clip },
                             )
                         }
                     }
@@ -917,6 +929,34 @@ private fun PurrMoAppShell(
             )
         }
 
+        // Full-screen in-Activity overlay for Clip Detail so it re-measures immediately from
+        // MainActivity's live window bounds when returning from landscape fullscreen.
+        val shareTitle = stringResource(R.string.share_chooser_title)
+        val noShareTip = stringResource(
+            if (isTelevisionMode) R.string.tv_no_share_app_tip else R.string.device_no_share_app_tip,
+        )
+        if (activeDetailClip != null && fullscreenRequest == null) {
+            ClipDetailPlayerOverlay(
+                clip = activeDetailClip,
+                onDismiss = { pendingDetailClipId = null },
+                onSaveToGallery = { handleSaveToGallery(activeDetailClip) },
+                onShare = {
+                    val launched = MediaExportHelper.shareClip(
+                        context,
+                        File(activeDetailClip.filePath),
+                        shareTitle,
+                    )
+                    if (!launched) {
+                        showTransientMessage(noShareTip)
+                    }
+                },
+                onRenameClick = { clipPendingRename = activeDetailClip },
+                onDeleteClick = { clipPendingDelete = activeDetailClip },
+                onOpenFullscreen = { req -> fullscreenRequest = req },
+                isFullscreenActive = false,
+            )
+        }
+
         // Full-screen in-Activity overlay so it uses MainActivity's exact edge-to-edge window
         // (avoids OEM floating Dialog clamping, dimmed host bleed, and clipped bottom controls).
         val activeFullscreenRequest = fullscreenRequest
@@ -930,6 +970,30 @@ private fun PurrMoAppShell(
                         livePlayheadMs = lastPosMs.coerceAtLeast(0L)
                     }
                     fullscreenRequest = null
+                },
+            )
+        }
+
+        clipPendingRename?.let { target ->
+            RenameClipDialog(
+                initialTitle = target.title,
+                onDismiss = { clipPendingRename = null },
+                onConfirm = { newTitle ->
+                    viewModel.renameClip(target.id, newTitle)
+                    clipPendingRename = null
+                },
+            )
+        }
+
+        clipPendingDelete?.let { target ->
+            DeleteClipConfirmDialog(
+                onDismiss = { clipPendingDelete = null },
+                onConfirm = {
+                    if (pendingDetailClipId == target.id) {
+                        pendingDetailClipId = null
+                    }
+                    viewModel.deleteClip(target)
+                    clipPendingDelete = null
                 },
             )
         }

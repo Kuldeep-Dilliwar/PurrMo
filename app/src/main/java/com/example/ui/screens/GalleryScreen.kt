@@ -79,8 +79,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.SlowMoClipEntity
 import com.example.engine.ClipBenchmarkFormatter
@@ -112,96 +110,15 @@ import java.util.Locale
 @Composable
 fun GalleryScreen(
     clips: List<SlowMoClipEntity>,
-    initialSelectedClipId: Long?,
-    onClearInitialSelectedClip: () -> Unit,
+    onSelectClip: (SlowMoClipEntity) -> Unit,
     onGoToStudio: () -> Unit,
     onSaveToGallery: (SlowMoClipEntity) -> Unit,
-    onRenameClip: (Long, String) -> Unit,
-    onDeleteClip: (SlowMoClipEntity) -> Unit,
-    onOpenFullscreen: (FullscreenPlayerRequest) -> Unit = {},
-    isFullscreenActive: Boolean = false,
-    onShowSnackbar: (String) -> Unit = {},
+    onRequestRenameClip: (SlowMoClipEntity) -> Unit,
+    onRequestDeleteClip: (SlowMoClipEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val isTelevisionMode = LocalIsTelevisionMode.current
     val shareTitle = stringResource(R.string.share_chooser_title)
-    val noShareTip = stringResource(
-        if (isTelevisionMode) R.string.tv_no_share_app_tip else R.string.device_no_share_app_tip,
-    )
-
-    var selectedClipId by remember(initialSelectedClipId) { mutableStateOf(initialSelectedClipId) }
-    var clipPendingRename by remember { mutableStateOf<SlowMoClipEntity?>(null) }
-    var clipPendingDelete by remember { mutableStateOf<SlowMoClipEntity?>(null) }
-
-    val activeDetailClip = remember(clips, selectedClipId) {
-        clips.firstOrNull { it.id == selectedClipId }
-    }
-
-    if (activeDetailClip != null && !isFullscreenActive) {
-        ClipDetailPlayerDialog(
-            clip = activeDetailClip,
-            onDismiss = {
-                selectedClipId = null
-                onClearInitialSelectedClip()
-            },
-            onSaveToGallery = { onSaveToGallery(activeDetailClip) },
-            onShare = {
-                val launched = MediaExportHelper.shareClip(context, File(activeDetailClip.filePath), shareTitle)
-                if (!launched) {
-                    onShowSnackbar(noShareTip)
-                }
-            },
-            onRenameClick = { clipPendingRename = activeDetailClip },
-            onDeleteClick = { clipPendingDelete = activeDetailClip },
-            onOpenFullscreen = onOpenFullscreen,
-            isFullscreenActive = isFullscreenActive,
-        )
-    }
-
-    clipPendingRename?.let { target ->
-        RenameClipDialog(
-            initialTitle = target.title,
-            onDismiss = { clipPendingRename = null },
-            onConfirm = { newTitle ->
-                onRenameClip(target.id, newTitle)
-                clipPendingRename = null
-            },
-        )
-    }
-
-    clipPendingDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { clipPendingDelete = null },
-            title = { Text(stringResource(R.string.dialog_delete_title)) },
-            text = { Text(stringResource(R.string.dialog_delete_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (selectedClipId == target.id) {
-                            selectedClipId = null
-                            onClearInitialSelectedClip()
-                        }
-                        onDeleteClip(target)
-                        clipPendingDelete = null
-                    },
-                    modifier = Modifier
-                        .purrFocusRing(CircleShape)
-                        .testTag("confirm_delete_clip_button"),
-                ) {
-                    Text(stringResource(R.string.action_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { clipPendingDelete = null },
-                    modifier = Modifier.purrFocusRing(CircleShape),
-                ) {
-                    Text(stringResource(R.string.dialog_cancel))
-                }
-            },
-        )
-    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -253,11 +170,11 @@ fun GalleryScreen(
                     items(clips, key = { it.id }) { clip ->
                         GalleryClipCard(
                             clip = clip,
-                            onPlay = { selectedClipId = clip.id },
+                            onPlay = { onSelectClip(clip) },
                             onSaveToGallery = { onSaveToGallery(clip) },
                             onShare = { MediaExportHelper.shareClip(context, File(clip.filePath), shareTitle) },
-                            onRename = { clipPendingRename = clip },
-                            onDelete = { clipPendingDelete = clip },
+                            onRename = { onRequestRenameClip(clip) },
+                            onDelete = { onRequestDeleteClip(clip) },
                         )
                     }
                 }
@@ -584,7 +501,7 @@ private fun GalleryClipCard(
 }
 
 @Composable
-private fun ClipDetailPlayerDialog(
+fun ClipDetailPlayerOverlay(
     clip: SlowMoClipEntity,
     onDismiss: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -620,25 +537,23 @@ private fun ClipDetailPlayerDialog(
         )
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+    BackHandler { onDismiss() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.58f))
+            .pointerInput(onDismiss) {
+                detectTapGestures { onDismiss() }
+            },
     ) {
-        BackHandler { onDismiss() }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .pointerInput(onDismiss) {
-                    detectTapGestures { onDismiss() }
-                }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val isWideModal = StudioShortcutResolver.isTwoPaneStudio(
+            val isWideModal = maxWidth >= maxHeight && StudioShortcutResolver.isTwoPaneStudio(
                 availableWidthDp = maxWidth.value.toInt(),
                 availableHeightDp = maxHeight.value.toInt(),
             )
@@ -1119,7 +1034,7 @@ private fun ClipBenchmarkStatTile(
 }
 
 @Composable
-private fun RenameClipDialog(
+fun RenameClipDialog(
     initialTitle: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
@@ -1156,6 +1071,39 @@ private fun RenameClipDialog(
                     .testTag("confirm_rename_clip_button"),
             ) {
                 Text(stringResource(R.string.dialog_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .purrFocusRing(CircleShape)
+                    .handHoverCursor(),
+            ) {
+                Text(stringResource(R.string.dialog_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+fun DeleteClipConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_delete_title)) },
+        text = { Text(stringResource(R.string.dialog_delete_body)) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .purrFocusRing(CircleShape)
+                    .handHoverCursor()
+                    .testTag("confirm_delete_clip_button"),
+            ) {
+                Text(stringResource(R.string.action_delete))
             }
         },
         dismissButton = {
