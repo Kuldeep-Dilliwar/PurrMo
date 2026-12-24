@@ -116,6 +116,10 @@ fun KeyEvent.toShortcutKeyOrNull(): ShortcutKey? {
         Key.MediaPause -> ShortcutKey.MEDIA_PAUSE
         Key.MediaRewind -> ShortcutKey.MEDIA_REWIND
         Key.MediaFastForward -> ShortcutKey.MEDIA_FAST_FORWARD
+        Key.F -> ShortcutKey.F
+        Key.Z -> ShortcutKey.Z
+        Key.LeftBracket -> ShortcutKey.LEFT_BRACKET
+        Key.RightBracket -> ShortcutKey.RIGHT_BRACKET
         else -> null
     }
 }

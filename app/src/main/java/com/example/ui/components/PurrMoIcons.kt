@@ -345,4 +345,119 @@ object PurrMoIcons {
                 "M12,19c-3.87,0 -7,-3.13 -7,-7s3.13,-7 7,-7s7,3.13 7,7S15.87,19 12,19z",
         )
     }
+
+    val Fullscreen: ImageVector by lazy {
+        vector(
+            "Fullscreen",
+            false,
+            "M7,14H5v5h5v-2H7v-3zm-2,-4h2V7h3V5H5v5zm12,7h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z",
+        )
+    }
+
+    val FullscreenExit: ImageVector by lazy {
+        vector(
+            "FullscreenExit",
+            false,
+            "M5,16h3v3h2v-5H5v2zm3,-8H5v2h5V5H8v3zm6,11h2v-3h3v-2h-5v5zm2,-11V5h-2v5h5V8h-3z",
+        )
+    }
+
+    val FitScreen: ImageVector by lazy {
+        vector(
+            "FitScreen",
+            false,
+            "M17,4h3c1.1,0 2,0.9 2,2v2h-2V6h-3V4z" +
+                "M4,8V6h3V4H4C2.9,4 2,4.9 2,6v2H4z" +
+                "M20,16v2h-3v2h3c1.1,0 2,-0.9 2,-2v-2H20z" +
+                "M7,18H4v-2H2v2c0,1.1 0.9,2 2,2h3V18z" +
+                "M18,8H6v8h12V8z",
+        )
+    }
+
+    val ScreenLockLandscape: ImageVector by lazy {
+        vector(
+            "ScreenLockLandscape",
+            false,
+            "M21,5H3C1.9,5 1,5.9 1,7v10c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V7C23,5.9 22.1,5 21,5z" +
+                "M19,17H5V7h14V17z" +
+                "M14.2,11v-0.8c0,-1.2 -1,-2.2 -2.2,-2.2s-2.2,1 -2.2,2.2V11c-0.4,0 -0.8,0.4 -0.8,0.8v3.4" +
+                "c0,0.4 0.4,0.8 0.8,0.8h4.4c0.4,0 0.8,-0.4 0.8,-0.8v-3.4C15,11.4 14.6,11 14.2,11z" +
+                "M13.2,11h-2.4v-0.8c0,-0.7 0.5,-1.2 1.2,-1.2s1.2,0.5 1.2,1.2V11z",
+        )
+    }
+
+    val ScreenRotation: ImageVector by lazy {
+        vector(
+            "ScreenRotation",
+            false,
+            "M16.48,2.52c3.27,1.55 5.61,4.72 5.97,8.48h1.5C23.44,4.84 18.29,0 12,0l-0.66,0.03l3.81,3.81L16.48,2.52z" +
+                "M10.23,1.75c-0.59,-0.59 -1.54,-0.59 -2.12,0L1.75,8.11c-0.59,0.59 -0.59,1.54 0,2.12l12.02,12.02" +
+                "c0.59,0.59 1.54,0.59 2.12,0l6.36,-6.36c0.59,-0.59 0.59,-1.54 0,-2.12L10.23,1.75z" +
+                "M14.83,21.19L2.81,9.17l6.36,-6.36l12.02,12.02L14.83,21.19z" +
+                "M7.52,21.48C4.25,19.94 1.91,16.76 1.55,13H0.05C0.56,19.16 5.71,24 12,24l0.66,-0.03l-3.81,-3.81L7.52,21.48z",
+        )
+    }
+
+    val ReplayIcon: ImageVector by lazy {
+        vector(
+            "ReplayIcon",
+            false,
+            "M12,5V1L7,6l5,5V7c3.31,0 6,2.69 6,6s-2.69,6 -6,6s-6,-2.69 -6,-6H4c0,4.42 3.58,8 8,8s8,-3.58 8,-8S16.42,5 12,5z",
+        )
+    }
+
+    val ForwardIcon: ImageVector by lazy {
+        vector(
+            "ForwardIcon",
+            false,
+            "M18,13c0,3.31 -2.69,6 -6,6s-6,-2.69 -6,-6s2.69,-6 6,-6v4l5,-5l-5,-5v4c-4.42,0 -8,3.58 -8,8" +
+                "c0,4.42 3.58,8 8,8s8,-3.58 8,-8H18z",
+        )
+    }
+
+    val AudioTrack: ImageVector by lazy {
+        vector(
+            "AudioTrack",
+            false,
+            "M12,3v9.28c-0.47,-0.17 -0.97,-0.28 -1.5,-0.28C8.01,12 6,14.01 6,16.5S8.01,21 10.5,21" +
+                "c2.31,0 4.2,-1.75 4.45,-4H15V6h4V3H12z",
+        )
+    }
+
+    val BrightnessHigh: ImageVector by lazy {
+        vector(
+            "BrightnessHigh",
+            false,
+            "M20,8.69V4h-4.69L12,0.69L8.69,4H4v4.69L0.69,12L4,15.31V20h4.69L12,23.31L15.31,20H20v-4.69L23.31,12L20,8.69z" +
+                "M12,18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6s6,2.69 6,6S15.31,18 12,18z" +
+                "M12,8c-2.21,0 -4,1.79 -4,4s1.79,4 4,4s4,-1.79 4,-4S14.21,8 12,8z",
+        )
+    }
+
+    val BrightnessMedium: ImageVector by lazy {
+        vector(
+            "BrightnessMedium",
+            false,
+            "M20,15.31L23.31,12L20,8.69V4h-4.69L12,0.69L8.69,4H4v4.69L0.69,12L4,15.31V20h4.69L12,23.31L15.31,20H20V15.31z" +
+                "M12,18V6c3.31,0 6,2.69 6,6S15.31,18 12,18z",
+        )
+    }
+
+    val BrightnessLow: ImageVector by lazy {
+        vector(
+            "BrightnessLow",
+            false,
+            "M20,15.31L23.31,12L20,8.69V4h-4.69L12,0.69L8.69,4H4v4.69L0.69,12L4,15.31V20h4.69L12,23.31L15.31,20H20V15.31z" +
+                "M12,18c-3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6s6,2.69 6,6S15.31,18 12,18z",
+        )
+    }
+
+    val VolumeDown: ImageVector by lazy {
+        vector(
+            "VolumeDown",
+            true,
+            "M18.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02z" +
+                "M5,9v6h4l5,5V4L9,9H5z",
+        )
+    }
 }

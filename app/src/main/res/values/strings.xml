@@ -260,6 +260,37 @@
     <string name="about_storage_cleared_already_clean">Already squeaky clean! 0 MB temporary cache.</string>
     <string name="about_storage_cleared_active_protected">Cleaned unused cache (%1$s protected by active render or preview).</string>
 
+    <!-- Fullscreen Video Player -->
+    <string name="cd_enter_fullscreen">Open fullscreen video player</string>
+    <string name="cd_exit_fullscreen">Exit fullscreen video player</string>
+    <string name="cd_skip_backward">Skip backward %1$d seconds</string>
+    <string name="cd_skip_forward">Skip forward %1$d seconds</string>
+    <string name="cd_toggle_mute">Toggle audio mute</string>
+    <string name="cd_toggle_fit_fill">Toggle fit or fill video scaling</string>
+    <string name="cd_toggle_landscape_lock">Toggle landscape orientation lock</string>
+    <string name="cd_open_tracks">Audio and subtitle tracks</string>
+    <string name="cd_reset_zoom">Reset video zoom</string>
+    <string name="tooltip_enter_fullscreen">Fullscreen player</string>
+    <string name="fullscreen_scale_fit">Fit</string>
+    <string name="fullscreen_scale_fill">Fill</string>
+    <string name="fullscreen_skip_step_badge">%1$ds</string>
+    <string name="fullscreen_speed_title">Playback speed</string>
+    <string name="fullscreen_tracks_title">Audio &amp; Subtitles</string>
+    <string name="fullscreen_section_audio">Audio Tracks</string>
+    <string name="fullscreen_section_subtitles">Subtitles</string>
+    <string name="fullscreen_audio_default">Original Audio</string>
+    <string name="fullscreen_audio_none">No audio tracks detected in this clip.</string>
+    <string name="fullscreen_subtitles_off">Off</string>
+    <string name="fullscreen_subtitles_none">No embedded subtitles found in this clip.</string>
+    <string name="fullscreen_subtitles_loading">Loading subtitles…</string>
+    <string name="fullscreen_zoom_reset_label">%1$.1f× · Reset</string>
+    <string name="fullscreen_orientation_locked">Landscape locked</string>
+    <string name="fullscreen_orientation_auto">Auto rotate</string>
+    <string name="fullscreen_error_playback">Could not play this video in fullscreen.</string>
+    <string name="fullscreen_trim_badge">Trimmed</string>
+    <string name="fullscreen_brightness_level">Brightness %1$d percent</string>
+    <string name="fullscreen_volume_level">Volume %1$d percent</string>
+
     <!-- Errors -->
     <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>
     <string name="error_render_generic">Rendering hit a snag. Try a shorter trim range or Fast smoothness.</string>

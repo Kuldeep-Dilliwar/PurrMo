@@ -22,6 +22,10 @@ enum class ShortcutKey {
     MEDIA_PAUSE,
     MEDIA_REWIND,
     MEDIA_FAST_FORWARD,
+    F,
+    Z,
+    LEFT_BRACKET,
+    RIGHT_BRACKET,
 }
 
 /**

@@ -117,6 +117,7 @@ import com.example.ui.components.VideoStageCommandEvent
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.handHoverCursor
 import com.example.ui.components.purrFocusRing
+import com.example.ui.components.FullscreenPlayerRequest
 import com.example.ui.input.StudioShortcutResolver
 import com.example.ui.input.TvVideoPickerStrategy
 import com.example.ui.viewmodel.PreviewMode
@@ -154,6 +155,8 @@ fun StudioScreen(
     onOpenGalleryTab: () -> Unit,
     onSelectRecentClip: (SlowMoClipEntity) -> Unit,
     onOpenHardwareInfo: () -> Unit = {},
+    onOpenFullscreen: (FullscreenPlayerRequest) -> Unit = {},
+    isFullscreenActive: Boolean = false,
     playerCommand: VideoStageCommandEvent? = null,
     onDispatchPlayerCommand: (VideoStageCommand) -> Unit = {},
     onTextInputFocusChanged: (Boolean) -> Unit = {},
@@ -341,6 +344,8 @@ fun StudioScreen(
                 playerCommand = playerCommand,
                 onDispatchPlayerCommand = onDispatchPlayerCommand,
                 onTextInputFocusChanged = onTextInputFocusChanged,
+                onOpenFullscreen = onOpenFullscreen,
+                isFullscreenActive = isFullscreenActive,
             )
         }
     }
@@ -779,6 +784,8 @@ private fun StudioEditorContent(
     playerCommand: VideoStageCommandEvent?,
     onDispatchPlayerCommand: (VideoStageCommand) -> Unit,
     onTextInputFocusChanged: (Boolean) -> Unit,
+    onOpenFullscreen: (FullscreenPlayerRequest) -> Unit,
+    isFullscreenActive: Boolean,
 ) {
     val video = uiState.sourceVideo ?: return
     val completedState = uiState.renderState as? RenderState.Completed
@@ -918,10 +925,24 @@ private fun StudioEditorContent(
                 resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
                 playbackSpeed = 1.0f,
                 muteAudio = false,
-                suspendHardwareDecoder = suspendPreviewDecoder,
+                suspendHardwareDecoder = suspendPreviewDecoder || isFullscreenActive,
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
+                onEnterFullscreen = { posMs ->
+                    onOpenFullscreen(
+                        FullscreenPlayerRequest(
+                            videoUri = Uri.fromFile(File(completedClip.filePath)),
+                            title = completedClip.title,
+                            badgeLabel = resultStageBadge,
+                            resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
+                            initialPositionMs = posMs,
+                            initialPlaybackSpeed = 1.0f,
+                            initialMute = false,
+                            posterBitmap = video.filmstripThumbnails.firstOrNull(),
+                        ),
+                    )
+                },
                 externalCommand = playerCommand,
                 minStageHeight = stageMinHeight,
                 maxStageHeight = stageMaxHeight,
@@ -942,11 +963,27 @@ private fun StudioEditorContent(
                 scrubPreviewMs = scrubPreviewMs,
                 playbackSpeed = uiState.speedPreset.factor,
                 muteAudio = uiState.muteAudio,
-                suspendHardwareDecoder = suspendPreviewDecoder,
+                suspendHardwareDecoder = suspendPreviewDecoder || isFullscreenActive,
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
                 onAbsolutePositionChanged = onPlayheadChanged,
+                onEnterFullscreen = { posMs ->
+                    onOpenFullscreen(
+                        FullscreenPlayerRequest(
+                            videoUri = video.uri,
+                            title = video.displayName,
+                            badgeLabel = previewStageBadge,
+                            resolutionLabel = "${video.displayWidth}×${video.displayHeight} · ${video.fps}fps",
+                            initialPositionMs = posMs,
+                            initialPlaybackSpeed = uiState.speedPreset.factor,
+                            initialMute = uiState.muteAudio,
+                            trimStartMs = uiState.trimStartMs,
+                            trimEndMs = uiState.trimEndMs,
+                            posterBitmap = video.filmstripThumbnails.firstOrNull(),
+                        ),
+                    )
+                },
                 externalCommand = playerCommand,
                 minStageHeight = stageMinHeight,
                 maxStageHeight = stageMaxHeight,

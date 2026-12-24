@@ -10,7 +10,7 @@ Update the fields shown in your Publish panel to match these exact values:
 
 - **App name:** `PurrMo` *(6 / 30 characters — replace `FlowMotion AI` before continuing)*
 - **Package name:** `com.aistudio.purrmo.ktnpqr` *(permanent once uploaded)*
-- **Release name:** `1.0.5` *(matches `versionName = "1.0.5"`, `versionCode = 6`)*
+- **Release name:** `1.0.6` *(matches `versionName = "1.0.6"`, `versionCode = 7`)*
 - **Default language:** English (United States) — `en-US`
 - **App or game:** App
 - **Pricing:** Free *(set in Play Console Pricing & Distribution — do not put the word "Free" in the app title)*
@@ -44,7 +44,15 @@ KEY FEATURES
 • Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker (with smart TV document-picker fallback) for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
 ```
 
-### Release Notes / What's New (`1.0.5` — 325 / 500 chars)
+### Release Notes / What's New (`1.0.6` — 368 / 500 chars)
+```text
+PurrMo 1.0.6 — Zero-Bloat Fullscreen Video Player:
+• New fullscreen player directly in Studio and My PurrMo Clips (watch results instantly without saving first!)
+• Auto-hiding scrub bar, double-tap ±5s/±10s seek, pinch-to-zoom (1×–4×) & Fit/Fill toggle
+• Playback speed (0.25×–2×), audio & subtitle track picker, landscape lock & TV/keyboard shortcuts
+```
+
+### Previous Release Notes (`1.0.5`)
 ```text
 PurrMo 1.0.5 — Zero-Copy Large-Video Streaming & Storage Fix:
 • Fixed app storage growing when importing large 2 GB+ videos repeatedly — clips now stream directly with 0 bytes copied
@@ -160,10 +168,10 @@ If your Play Console developer account was created after November 2023, Google P
 
 ## 6. Android TV & Google TV Opt-In Checklist (Play Console)
 
-PurrMo `1.0.5` already includes everything Google Play checks inside the `.aab` (`LEANBACK_LAUNCHER`, optional `android.software.leanback`, optional `touchscreen`, multi-density `android:banner`, 100% pure-Kotlin 64-bit / 16 KB page-size compatibility, TV overscan margins, visible D-pad focus rings across every screen & modal, silky card-by-card TV popup scrolling, zero-copy large-video streaming, TV remote media keys, and crash-proof video picker fallback).
+PurrMo `1.0.6` already includes everything Google Play checks inside the `.aab` (`LEANBACK_LAUNCHER`, optional `android.software.leanback`, optional `touchscreen`, multi-density `android:banner`, 100% pure-Kotlin 64-bit / 16 KB page-size compatibility, TV overscan margins, visible D-pad focus rings across every screen & modal, silky card-by-card TV popup scrolling, zero-copy large-video streaming, full-screen video player, TV remote media keys, and crash-proof video picker fallback).
 
 To unlock installs on your **Android TV / Google TV** from the Play Store website and TV Play Store:
-1. **Upload the `1.0.5` AAB** to your release track in Google Play Console.
+1. **Upload the `1.0.6` AAB** to your release track in Google Play Console.
 2. **Update Store Listing → Main store listing:**
    - Ensure the **Full Description** above (which mentions **Android TV**) is saved.
    - Upload **`store/play_tv_banner_1280x720.png`** in the **Android TV banner** slot.
@@ -171,7 +179,7 @@ To unlock installs on your **Android TV / Google TV** from the Play Store websit
 3. **Opt into the Android TV Form Factor:**
    - Go to **Test and release → Setup → Advanced settings → Form factors** tab.
    - Click **+ Add form factor** (or **Add release type**) → select **Android TV**.
-   - Accept the Android TV review policy and publish the TV release track (using the exact same `1.0.5` AAB from your App bundle explorer).
+   - Accept the Android TV review policy and publish the TV release track (using the exact same `1.0.6` AAB from your App bundle explorer).
 4. **Wait for Google Play's Android TV review:** Once approved, the Play Store website (`play.google.com`) will show your TV as compatible so you can click **Install on more devices → your TV** directly!
 
 ---

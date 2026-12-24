@@ -94,6 +94,7 @@ fun VideoPlayerStage(
     suspendedBadgeText: String? = null,
     onRequestResumeFromSuspended: (() -> Unit)? = null,
     onAbsolutePositionChanged: ((Long) -> Unit)? = null,
+    onEnterFullscreen: ((Long) -> Unit)? = null,
     externalCommand: VideoStageCommandEvent? = null,
     minStageHeight: Dp = 180.dp,
     maxStageHeight: Dp = 380.dp,
@@ -827,27 +828,65 @@ fun VideoPlayerStage(
                 )
             }
 
-            PurrTooltipBox(
-                tooltipText = stringResource(R.string.tooltip_play_pause),
-                modifier = Modifier.wrapContentSize(),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(
-                    onClick = { togglePlayPause() },
-                    shape = CircleShape,
-                    color = Color(0xCC26141D),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .purrFocusRing(CircleShape)
-                        .handHoverCursor()
-                        .testTag("player_play_pause_button"),
+                PurrTooltipBox(
+                    tooltipText = stringResource(R.string.tooltip_play_pause),
+                    modifier = Modifier.wrapContentSize(),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) PurrMoIcons.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = Color(0xFFFFEEF4),
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Surface(
+                        onClick = { togglePlayPause() },
+                        shape = CircleShape,
+                        color = Color(0xCC26141D),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .purrFocusRing(CircleShape)
+                            .handHoverCursor()
+                            .testTag("player_play_pause_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) PurrMoIcons.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.cd_play_pause),
+                                tint = Color(0xFFFFEEF4),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (onEnterFullscreen != null) {
+                    PurrTooltipBox(
+                        tooltipText = stringResource(R.string.tooltip_enter_fullscreen),
+                        modifier = Modifier.wrapContentSize(),
+                    ) {
+                        Surface(
+                            onClick = {
+                                val mp = playerHolder.player
+                                if (mp != null && playerHolder.isStarted) {
+                                    pausePlayback(mp)
+                                }
+                                onEnterFullscreen(absolutePosMs.coerceAtLeast(0L))
+                            },
+                            shape = CircleShape,
+                            color = Color(0xCC26141D),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .purrFocusRing(CircleShape)
+                                .handHoverCursor()
+                                .testTag("player_fullscreen_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = PurrMoIcons.Fullscreen,
+                                    contentDescription = stringResource(R.string.cd_enter_fullscreen),
+                                    tint = Color(0xFFFFEEF4),
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

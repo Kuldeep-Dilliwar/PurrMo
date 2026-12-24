@@ -80,6 +80,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -94,6 +96,8 @@ import com.example.service.PurrMoNotifications
 import com.example.service.RenderQueueSnapshot
 import com.example.ui.components.AboutLicensesSheet
 import com.example.ui.components.CatEarBrandMark
+import com.example.ui.components.FullscreenPlayerRequest
+import com.example.ui.components.FullscreenVideoPlayerOverlay
 import com.example.ui.components.HardwareInfoBottomSheet
 import com.example.ui.components.LocalIsTelevisionMode
 import com.example.ui.components.PurrMoIcons
@@ -258,6 +262,7 @@ private fun PurrMoAppShell(
     var showAboutSheet by rememberSaveable { mutableStateOf(false) }
     var showHardwareInfoSheet by rememberSaveable { mutableStateOf(false) }
     var wheelPickerTarget by remember(uiState.sourceVideo?.uri) { mutableStateOf<TrimBoundTarget?>(null) }
+    var fullscreenRequest by remember { mutableStateOf<FullscreenPlayerRequest?>(null) }
     var livePlayheadMs by remember(uiState.sourceVideo?.uri) { mutableLongStateOf(0L) }
     var isTextInputFocused by remember { mutableStateOf(false) }
     var playerCommandSeq by remember { mutableLongStateOf(0L) }
@@ -300,6 +305,7 @@ private fun PurrMoAppShell(
         showAboutSheet ||
         showHardwareInfoSheet ||
         wheelPickerTarget != null ||
+        fullscreenRequest != null ||
         isRenderBlockingDialogOpen
 
     fun showTransientMessage(message: String) {
@@ -823,6 +829,8 @@ private fun PurrMoAppShell(
                                     activeTab = PurrMoDestination.MY_CLIPS
                                 },
                                 onOpenHardwareInfo = { showHardwareInfoSheet = true },
+                                onOpenFullscreen = { req -> fullscreenRequest = req },
+                                isFullscreenActive = fullscreenRequest != null,
                                 playerCommand = playerCommand,
                                 onDispatchPlayerCommand = ::dispatchPlayerCommand,
                                 onTextInputFocusChanged = { focused -> isTextInputFocused = focused },
@@ -838,6 +846,8 @@ private fun PurrMoAppShell(
                                 onSaveToGallery = ::handleSaveToGallery,
                                 onRenameClip = viewModel::renameClip,
                                 onDeleteClip = viewModel::deleteClip,
+                                onOpenFullscreen = { req -> fullscreenRequest = req },
+                                isFullscreenActive = fullscreenRequest != null,
                                 onShowSnackbar = ::showTransientMessage,
                             )
                         }
@@ -905,6 +915,31 @@ private fun PurrMoAppShell(
                 },
                 onDismiss = { wheelPickerTarget = null },
             )
+        }
+
+        val activeFullscreenRequest = fullscreenRequest
+        if (activeFullscreenRequest != null) {
+            Dialog(
+                onDismissRequest = { fullscreenRequest = null },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false,
+                ),
+            ) {
+                FullscreenVideoPlayerOverlay(
+                    request = activeFullscreenRequest,
+                    onExit = { lastPosMs ->
+                        if (activeTab == PurrMoDestination.STUDIO &&
+                            activeFullscreenRequest.videoUri == uiState.sourceVideo?.uri
+                        ) {
+                            livePlayheadMs = lastPosMs.coerceAtLeast(0L)
+                        }
+                        fullscreenRequest = null
+                    },
+                )
+            }
         }
     }
     }

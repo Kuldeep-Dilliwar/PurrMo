@@ -87,6 +87,7 @@ import com.example.engine.ClipBenchmarkFormatter
 import com.example.engine.ClipBenchmarkStats
 import com.example.engine.MediaExportHelper
 import com.example.engine.SpeedPreset
+import com.example.ui.components.FullscreenPlayerRequest
 import com.example.ui.components.LocalIsTelevisionMode
 import com.example.ui.components.LocalThumbnailImage
 import com.example.ui.components.PurrMoIcons
@@ -117,6 +118,8 @@ fun GalleryScreen(
     onSaveToGallery: (SlowMoClipEntity) -> Unit,
     onRenameClip: (Long, String) -> Unit,
     onDeleteClip: (SlowMoClipEntity) -> Unit,
+    onOpenFullscreen: (FullscreenPlayerRequest) -> Unit = {},
+    isFullscreenActive: Boolean = false,
     onShowSnackbar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -151,6 +154,8 @@ fun GalleryScreen(
             },
             onRenameClick = { clipPendingRename = activeDetailClip },
             onDeleteClick = { clipPendingDelete = activeDetailClip },
+            onOpenFullscreen = onOpenFullscreen,
+            isFullscreenActive = isFullscreenActive,
         )
     }
 
@@ -586,6 +591,8 @@ private fun ClipDetailPlayerDialog(
     onShare: () -> Unit,
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
+    onOpenFullscreen: (FullscreenPlayerRequest) -> Unit,
+    isFullscreenActive: Boolean,
 ) {
     val isTelevisionMode = LocalIsTelevisionMode.current
     var commandSeq by remember { mutableLongStateOf(0L) }
@@ -928,6 +935,20 @@ private fun ClipDetailPlayerDialog(
                                     badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
                                     resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
                                     playbackSpeed = 1.0f,
+                                    suspendHardwareDecoder = isFullscreenActive,
+                                    onEnterFullscreen = { posMs ->
+                                        onOpenFullscreen(
+                                            FullscreenPlayerRequest(
+                                                videoUri = Uri.fromFile(File(clip.filePath)),
+                                                title = clip.title,
+                                                badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
+                                                resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
+                                                initialPositionMs = posMs,
+                                                initialPlaybackSpeed = 1.0f,
+                                                initialMute = false,
+                                            ),
+                                        )
+                                    },
                                     externalCommand = stageCommand,
                                     minStageHeight = stageMinHeight,
                                     maxStageHeight = stageMaxHeight,
@@ -963,6 +984,20 @@ private fun ClipDetailPlayerDialog(
                                 badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
                                 resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
                                 playbackSpeed = 1.0f,
+                                suspendHardwareDecoder = isFullscreenActive,
+                                onEnterFullscreen = { posMs ->
+                                    onOpenFullscreen(
+                                        FullscreenPlayerRequest(
+                                            videoUri = Uri.fromFile(File(clip.filePath)),
+                                            title = clip.title,
+                                            badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
+                                            resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
+                                            initialPositionMs = posMs,
+                                            initialPlaybackSpeed = 1.0f,
+                                            initialMute = false,
+                                        ),
+                                    )
+                                },
                                 externalCommand = stageCommand,
                                 minStageHeight = stageMinHeight,
                                 maxStageHeight = stageMaxHeight,
