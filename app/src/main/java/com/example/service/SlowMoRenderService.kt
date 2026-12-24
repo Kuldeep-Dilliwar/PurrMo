@@ -958,12 +958,18 @@ class SlowMoRenderService : Service() {
     override fun onDestroy() {
         RenderServiceController.isServiceActive.set(false)
         RenderServiceController.isDrainLoopRunning.set(false)
-        val terminal = if (RenderServiceController.renderState.value is RenderState.Error) {
-            RenderServiceController.renderState.value
+        val currentState = RenderServiceController.renderState.value
+        if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
+            val terminal = when (currentState) {
+                is RenderState.Completed,
+                is RenderState.Error,
+                -> currentState
+                else -> RenderState.Idle
+            }
+            RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
         } else {
-            RenderState.Idle
+            PurrMoNotifications.cancelProgressNotification(applicationContext)
         }
-        RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
         drainJob?.cancel()
         notifUpdateJob?.cancel()
         RenderServiceController.releaseSafeWakeLock(wakeLock)
