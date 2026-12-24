@@ -174,9 +174,19 @@ fun FullscreenVideoPlayerOverlay(
     var playbackError by remember(request.videoUri) { mutableStateOf<String?>(null) }
 
     var durationMs by remember(request.videoUri) { mutableLongStateOf(0L) }
-    var positionMs by remember(request.videoUri) { mutableLongStateOf(request.initialPositionMs.coerceAtLeast(0L)) }
+    var positionMs by remember(request.videoUri) {
+        mutableLongStateOf(request.initialPositionMs.coerceAtLeast(request.trimStartMs.coerceAtLeast(0L)))
+    }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubTargetMs by remember { mutableLongStateOf(positionMs) }
+
+    val trimWindow = remember(request.trimStartMs, request.trimEndMs, durationMs) {
+        FullscreenPlayerMath.resolveTrimWindow(
+            rawTrimStartMs = request.trimStartMs,
+            rawTrimEndMs = request.trimEndMs,
+            totalDurationMs = durationMs,
+        )
+    }
 
     var videoAspectRatio by remember(request.videoUri) { mutableFloatStateOf(16f / 9f) }
     var scaleMode by remember { mutableStateOf(VideoScaleMode.FIT) }
@@ -238,6 +248,7 @@ fun FullscreenVideoPlayerOverlay(
     val currentMuteState by rememberUpdatedState(isMuted)
     val currentIsScrubbing by rememberUpdatedState(isScrubbing)
     val currentDurationState by rememberUpdatedState(durationMs)
+    val currentTrimWindow by rememberUpdatedState(trimWindow)
     val currentSkipStep by rememberUpdatedState(skipStepSeconds)
     val currentOnExit by rememberUpdatedState(onExit)
     val currentZoomScale by rememberUpdatedState(zoomScale)
@@ -314,8 +325,13 @@ fun FullscreenVideoPlayerOverlay(
 
     fun seekAbsolute(mp: MediaPlayer, targetMs: Long) {
         if (!playerHolder.isPrepared || playerHolder.isReleased) return
-        val maxMs = currentDurationState.takeIf { it > 0L } ?: targetMs.coerceAtLeast(0L)
-        val clamped = targetMs.coerceIn(0L, maxMs)
+        val window = currentTrimWindow
+        val clamped = if (window.isTrimmed && window.durationMs > 0L) {
+            targetMs.coerceIn(window.startMs, window.endMs)
+        } else {
+            val maxMs = currentDurationState.takeIf { it > 0L } ?: targetMs.coerceAtLeast(0L)
+            targetMs.coerceIn(0L, maxMs)
+        }
         val dispatchMs = seekGate.requestSeek(clamped, SystemClock.elapsedRealtime())
         positionMs = clamped
         if (dispatchMs != null) {
@@ -361,6 +377,10 @@ fun FullscreenVideoPlayerOverlay(
         if (playerHolder.isStarted) {
             pausePlayback(mp)
         } else {
+            val window = currentTrimWindow
+            if (window.isTrimmed && FullscreenPlayerMath.shouldLoopAtTrimEnd(currentPosState, window)) {
+                seekAbsolute(mp, window.startMs)
+            }
             startPlayback(mp)
         }
     }
@@ -368,11 +388,14 @@ fun FullscreenVideoPlayerOverlay(
     fun seekByDelta(deltaMs: Long, showBurst: Boolean = false) {
         val mp = playerHolder.player ?: return
         if (!playerHolder.isPrepared) return
+        val window = currentTrimWindow
+        val minBound = if (window.isTrimmed) window.startMs else 0L
+        val maxBound = if (window.isTrimmed) window.endMs else currentDurationState
         val target = FullscreenPlayerMath.clampSeekTargetMs(
             currentPosMs = currentPosState,
             deltaMs = deltaMs,
-            minBoundMs = 0L,
-            maxBoundMs = currentDurationState,
+            minBoundMs = minBound,
+            maxBoundMs = maxBound,
         )
         seekAbsolute(mp, target)
         if (showBurst) {
@@ -613,12 +636,19 @@ fun FullscreenVideoPlayerOverlay(
                     }
                 }
             }
-            mp.setOnCompletionListener {
-                playerHolder.isStarted = false
-                isPlaying = false
-                controlsVisible = true
-                if (durationMs > 0L) {
-                    positionMs = durationMs
+            mp.setOnCompletionListener { completed ->
+                if (playerHolder.isReleased || playerHolder.player !== completed) return@setOnCompletionListener
+                val window = currentTrimWindow
+                if (window.isTrimmed && window.durationMs > 0L) {
+                    seekAbsolute(completed, window.startMs)
+                    startPlayback(completed)
+                } else {
+                    playerHolder.isStarted = false
+                    isPlaying = false
+                    controlsVisible = true
+                    if (durationMs > 0L) {
+                        positionMs = durationMs
+                    }
                 }
             }
             mp.setOnTimedTextListener { _, text ->
@@ -633,16 +663,35 @@ fun FullscreenVideoPlayerOverlay(
                 if (playerHolder.isReleased || playerHolder.player !== prepared) return@setOnPreparedListener
                 playerHolder.isPrepared = true
                 isPrepared = true
-                durationMs = prepared.duration.toLong().coerceAtLeast(0L)
+                val realDurationMs = prepared.duration.toLong().coerceAtLeast(0L)
+                durationMs = realDurationMs
                 if (prepared.videoWidth > 0 && prepared.videoHeight > 0) {
                     videoAspectRatio = prepared.videoWidth.toFloat() / prepared.videoHeight.toFloat()
                 }
                 applyVolume(prepared)
                 refreshDiscoveredTracks(prepared, containerMeta)
 
-                val initialPos = request.initialPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+                val preparedWindow = FullscreenPlayerMath.resolveTrimWindow(
+                    rawTrimStartMs = request.trimStartMs,
+                    rawTrimEndMs = request.trimEndMs,
+                    totalDurationMs = realDurationMs,
+                )
+                val initialPos = FullscreenPlayerMath.resolveInitialTrimPositionMs(
+                    initialPositionMs = request.initialPositionMs,
+                    window = preparedWindow,
+                )
+                positionMs = initialPos
                 if (initialPos > 0L) {
-                    seekAbsolute(prepared, initialPos)
+                    val dispatchMs = seekGate.requestSeek(initialPos, SystemClock.elapsedRealtime())
+                    if (dispatchMs != null) {
+                        runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                prepared.seekTo(dispatchMs, MediaPlayer.SEEK_CLOSEST)
+                            } else {
+                                prepared.seekTo(dispatchMs.toInt())
+                            }
+                        }
+                    }
                 }
                 startPlayback(prepared)
             }
@@ -688,17 +737,24 @@ fun FullscreenVideoPlayerOverlay(
         playerHolder.player?.let { applySpeedIfStarted(it) }
     }
 
-    // Poll playhead smoothly for scrub bar & subtitle sync
+    // Poll playhead smoothly for scrub bar, trim-window looping, & subtitle sync
     LaunchedEffect(isPrepared, isPlaying) {
         while (isPrepared && isPlaying) {
             val mp = playerHolder.player
+            val window = currentTrimWindow
             if (mp != null && !playerHolder.isReleased && !currentIsScrubbing && !seekGate.isSeekInFlight(SystemClock.elapsedRealtime())) {
                 val polled = runCatching { mp.currentPosition.toLong() }.getOrNull()
                 if (polled != null) {
-                    positionMs = polled.coerceAtLeast(0L)
+                    if (FullscreenPlayerMath.shouldLoopAtTrimEnd(polled, window)) {
+                        seekAbsolute(mp, window.startMs)
+                    } else if (window.isTrimmed && window.durationMs > 0L) {
+                        positionMs = polled.coerceIn(window.startMs, window.endMs)
+                    } else {
+                        positionMs = polled.coerceAtLeast(0L)
+                    }
                 }
             }
-            delay(80L)
+            delay(if (window.isTrimmed) 40L else 80L)
         }
     }
 
@@ -719,8 +775,7 @@ fun FullscreenVideoPlayerOverlay(
         }
     }
 
-    val isTrimmedPreview = request.trimStartMs > 0L ||
-        (request.trimEndMs < Long.MAX_VALUE && durationMs > 0L && request.trimEndMs < durationMs - 200L)
+    val isTrimmedPreview = trimWindow.isTrimmed
     val trackBadgeCount = (audioTrackOptions.size.takeIf { it > 1 } ?: 0) + subtitleTrackOptions.size
 
     BoxWithConstraints(
@@ -1507,25 +1562,34 @@ fun FullscreenVideoPlayerOverlay(
                         }
                     }
 
-                    // Timecode + Seek Bar
-                    val activePos = if (isScrubbing) scrubTargetMs else positionMs
-                    val maxSlider = durationMs.coerceAtLeast(1L).toFloat()
+                    // Timecode + Seek Bar (shows 0:00..clipLength when trimmed)
+                    val activeAbsolutePos = if (isScrubbing) scrubTargetMs else positionMs
+                    val displayPosMs = FullscreenPlayerMath.toTrimRelativeMs(activeAbsolutePos, trimWindow)
+                    val displayDurationMs = if (trimWindow.isTrimmed) {
+                        trimWindow.durationMs
+                    } else {
+                        durationMs
+                    }
+                    val maxSlider = displayDurationMs.coerceAtLeast(1L).toFloat()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = FullscreenPlayerMath.formatTimecode(activePos),
+                            text = FullscreenPlayerMath.formatTimecode(displayPosMs),
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.contentPrimary,
                             maxLines = 1,
                         )
                         Slider(
-                            value = activePos.toFloat().coerceIn(0f, maxSlider),
+                            value = displayPosMs.toFloat().coerceIn(0f, maxSlider),
                             onValueChange = { value ->
                                 isScrubbing = true
-                                scrubTargetMs = value.toLong()
+                                scrubTargetMs = FullscreenPlayerMath.toAbsoluteFromTrimRelativeMs(
+                                    relativePosMs = value.toLong(),
+                                    window = trimWindow,
+                                )
                                 bumpInteraction()
                             },
                             onValueChangeFinished = {
@@ -1549,7 +1613,7 @@ fun FullscreenVideoPlayerOverlay(
                                 .testTag("fullscreen_seek_slider"),
                         )
                         Text(
-                            text = FullscreenPlayerMath.formatTimecode(durationMs),
+                            text = FullscreenPlayerMath.formatTimecode(displayDurationMs),
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.contentSecondary,
                             maxLines = 1,

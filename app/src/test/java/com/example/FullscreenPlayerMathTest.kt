@@ -126,4 +126,59 @@ class FullscreenPlayerMathTest {
         assertEquals("Hello\nworld!\nMeow!", FullscreenPlayerMath.findActiveSubtitleText(windows, 3_000_000L))
         assertEquals("Purr-fect.", FullscreenPlayerMath.findActiveSubtitleText(windows, 9_000_000L))
     }
+
+    @Test
+    fun trimWindow_normalizesBoundsLoopsAndMapsRelativeScrubPositions() {
+        // Matches user's recording: 15s clip trimmed to 00:08.595..00:10.685
+        val trimmed = FullscreenPlayerMath.resolveTrimWindow(
+            rawTrimStartMs = 8_595L,
+            rawTrimEndMs = 10_685L,
+            totalDurationMs = 15_000L,
+        )
+        assertTrue(trimmed.isTrimmed)
+        assertEquals(8_595L, trimmed.startMs)
+        assertEquals(10_685L, trimmed.endMs)
+        assertEquals(2_090L, trimmed.durationMs)
+
+        // Initial handoff clamped strictly inside trim window; restarts if already at end
+        assertEquals(8_595L, FullscreenPlayerMath.resolveInitialTrimPositionMs(0L, trimmed))
+        assertEquals(9_200L, FullscreenPlayerMath.resolveInitialTrimPositionMs(9_200L, trimmed))
+        assertEquals(8_595L, FullscreenPlayerMath.resolveInitialTrimPositionMs(10_650L, trimmed))
+        assertEquals(8_595L, FullscreenPlayerMath.resolveInitialTrimPositionMs(14_000L, trimmed))
+
+        // Loop triggers right at Trim End, not mid-clip
+        assertTrue(!FullscreenPlayerMath.shouldLoopAtTrimEnd(9_500L, trimmed))
+        assertTrue(FullscreenPlayerMath.shouldLoopAtTrimEnd(10_610L, trimmed))
+        assertTrue(FullscreenPlayerMath.shouldLoopAtTrimEnd(12_000L, trimmed))
+
+        // Scrub bar maps 0:00..2.09s <-> 8.595s..10.685s
+        assertEquals(0L, FullscreenPlayerMath.toTrimRelativeMs(8_595L, trimmed))
+        assertEquals(1_000L, FullscreenPlayerMath.toTrimRelativeMs(9_595L, trimmed))
+        assertEquals(2_090L, FullscreenPlayerMath.toTrimRelativeMs(14_000L, trimmed))
+        assertEquals(9_595L, FullscreenPlayerMath.toAbsoluteFromTrimRelativeMs(1_000L, trimmed))
+        assertEquals(10_685L, FullscreenPlayerMath.toAbsoluteFromTrimRelativeMs(9_999L, trimmed))
+
+        // Untrimmed full clip leaves range untouched and does not force loop
+        val untrimmed = FullscreenPlayerMath.resolveTrimWindow(
+            rawTrimStartMs = 0L,
+            rawTrimEndMs = Long.MAX_VALUE,
+            totalDurationMs = 15_000L,
+        )
+        assertTrue(!untrimmed.isTrimmed)
+        assertEquals(0L, untrimmed.startMs)
+        assertEquals(15_000L, untrimmed.endMs)
+        assertTrue(!FullscreenPlayerMath.shouldLoopAtTrimEnd(14_990L, untrimmed))
+        assertEquals(9_000L, FullscreenPlayerMath.toTrimRelativeMs(9_000L, untrimmed))
+        assertEquals(9_000L, FullscreenPlayerMath.toAbsoluteFromTrimRelativeMs(9_000L, untrimmed))
+
+        // Degenerate trim bounds fall back safely to full clip
+        val degenerate = FullscreenPlayerMath.resolveTrimWindow(
+            rawTrimStartMs = 10_000L,
+            rawTrimEndMs = 8_000L,
+            totalDurationMs = 15_000L,
+        )
+        assertTrue(!degenerate.isTrimmed)
+        assertEquals(0L, degenerate.startMs)
+        assertEquals(15_000L, degenerate.endMs)
+    }
 }

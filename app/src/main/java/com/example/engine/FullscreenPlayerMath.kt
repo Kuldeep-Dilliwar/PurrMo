@@ -16,6 +16,15 @@ data class SubtitleCueWindow(
     val text: String,
 )
 
+data class FullscreenTrimWindow(
+    val startMs: Long,
+    val endMs: Long,
+    val isTrimmed: Boolean,
+) {
+    val durationMs: Long
+        get() = (endMs - startMs).coerceAtLeast(0L)
+}
+
 /**
  * Pure-Kotlin geometry, playback, gesture, timecode, and subtitle lookup math for PurrMo's
  * zero-bloat Fullscreen Video Player. Zero Android framework dependencies for fast JVM testing.
@@ -157,6 +166,77 @@ object FullscreenPlayerMath {
         val safeMin = minBoundMs.coerceAtLeast(0L)
         val safeMax = max(safeMin, maxBoundMs)
         return (currentPosMs + deltaMs).coerceIn(safeMin, safeMax)
+    }
+
+    /**
+     * Resolves an active `[startMs, endMs]` playback window against the real video duration.
+     * Falls back safely to the full clip when untrimmed or when bounds are degenerate.
+     */
+    fun resolveTrimWindow(
+        rawTrimStartMs: Long,
+        rawTrimEndMs: Long,
+        totalDurationMs: Long,
+    ): FullscreenTrimWindow {
+        if (totalDurationMs <= 0L) {
+            val safeStart = rawTrimStartMs.coerceAtLeast(0L)
+            val safeEnd = if (rawTrimEndMs == Long.MAX_VALUE) {
+                Long.MAX_VALUE
+            } else {
+                rawTrimEndMs.coerceAtLeast(safeStart)
+            }
+            return FullscreenTrimWindow(startMs = safeStart, endMs = safeEnd, isTrimmed = false)
+        }
+        val safeStart = rawTrimStartMs.coerceIn(0L, totalDurationMs)
+        val safeEnd = if (rawTrimEndMs == Long.MAX_VALUE) {
+            totalDurationMs
+        } else {
+            rawTrimEndMs.coerceIn(safeStart, totalDurationMs)
+        }
+        if (safeEnd <= safeStart) {
+            return FullscreenTrimWindow(startMs = 0L, endMs = totalDurationMs, isTrimmed = false)
+        }
+        val isTrimmed = safeStart > 0L || safeEnd < totalDurationMs - 200L
+        return FullscreenTrimWindow(startMs = safeStart, endMs = safeEnd, isTrimmed = isTrimmed)
+    }
+
+    fun resolveInitialTrimPositionMs(
+        initialPositionMs: Long,
+        window: FullscreenTrimWindow,
+    ): Long {
+        if (window.durationMs <= 0L || window.endMs == Long.MAX_VALUE) {
+            return initialPositionMs.coerceAtLeast(window.startMs)
+        }
+        val clamped = initialPositionMs.coerceIn(window.startMs, window.endMs)
+        return if (window.isTrimmed && clamped >= window.endMs - 150L) {
+            window.startMs
+        } else {
+            clamped
+        }
+    }
+
+    fun shouldLoopAtTrimEnd(
+        currentPosMs: Long,
+        window: FullscreenTrimWindow,
+    ): Boolean {
+        if (!window.isTrimmed || window.durationMs <= 0L || window.endMs == Long.MAX_VALUE) return false
+        return currentPosMs >= window.endMs - 80L
+    }
+
+    fun toTrimRelativeMs(
+        absolutePosMs: Long,
+        window: FullscreenTrimWindow,
+    ): Long {
+        if (!window.isTrimmed) return absolutePosMs.coerceAtLeast(0L)
+        return (absolutePosMs - window.startMs).coerceIn(0L, window.durationMs)
+    }
+
+    fun toAbsoluteFromTrimRelativeMs(
+        relativePosMs: Long,
+        window: FullscreenTrimWindow,
+    ): Long {
+        if (!window.isTrimmed) return relativePosMs.coerceAtLeast(0L)
+        val maxRel = window.durationMs
+        return (window.startMs + relativePosMs.coerceIn(0L, maxRel)).coerceIn(window.startMs, window.endMs)
     }
 
     fun formatTimecode(ms: Long): String {
