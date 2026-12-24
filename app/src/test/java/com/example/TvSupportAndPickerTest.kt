@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.ui.input.FullscreenTvFocusTarget
+import com.example.ui.input.FullscreenTvKeyAction
 import com.example.ui.input.ShortcutKey
 import com.example.ui.input.StudioShortcutAction
 import com.example.ui.input.StudioShortcutResolver
@@ -316,6 +318,213 @@ class TvSupportAndPickerTest {
             com.example.ui.components.TvDpadScrollMath.resolveSheetContainerScrollDirection(
                 isPageUp = false,
                 isPageDown = true,
+            ),
+        )
+    }
+
+    @Test
+    fun fullscreenTvKeyRouting_movesFocusWhenVisibleAndSeeksOrWakesWhenHidden() {
+        // Controls visible on TV: D-pad arrows & OK pass through and reset the auto-hide timer
+        listOf(
+            ShortcutKey.LEFT,
+            ShortcutKey.RIGHT,
+            ShortcutKey.UP,
+            ShortcutKey.DOWN,
+            ShortcutKey.DPAD_CENTER,
+            ShortcutKey.ENTER,
+            ShortcutKey.TAB,
+        ).forEach { navKey ->
+            assertEquals(
+                FullscreenTvKeyAction.PASS_THROUGH_AND_BUMP,
+                StudioShortcutResolver.resolveFullscreenTvKey(
+                    key = navKey,
+                    isTelevisionMode = true,
+                    controlsVisible = true,
+                    showTrackPicker = false,
+                    isSeekSliderFocused = false,
+                ),
+            )
+        }
+
+        // Seek slider focused on TV: Left/Right scrub by skipStep; Up/Down move off the slider
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_BACKWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.LEFT,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = true,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_FORWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.RIGHT,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = true,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.PASS_THROUGH_AND_BUMP,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.UP,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = true,
+            ),
+        )
+
+        // Controls hidden on TV: Left/Right seek; OK/Center/Enter/Up/Down wake controls
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_BACKWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.LEFT,
+                isTelevisionMode = true,
+                controlsVisible = false,
+                showTrackPicker = false,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_FORWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.RIGHT,
+                isTelevisionMode = true,
+                controlsVisible = false,
+                showTrackPicker = false,
+                isSeekSliderFocused = false,
+            ),
+        )
+        listOf(
+            ShortcutKey.UP,
+            ShortcutKey.DOWN,
+            ShortcutKey.DPAD_CENTER,
+            ShortcutKey.ENTER,
+        ).forEach { wakeKey ->
+            assertEquals(
+                FullscreenTvKeyAction.WAKE_CONTROLS,
+                StudioShortcutResolver.resolveFullscreenTvKey(
+                    key = wakeKey,
+                    isTelevisionMode = true,
+                    controlsVisible = false,
+                    showTrackPicker = false,
+                    isSeekSliderFocused = false,
+                ),
+            )
+        }
+
+        // Track Picker open: D-pad stays inside modal, Escape still dismisses
+        assertEquals(
+            FullscreenTvKeyAction.PASS_THROUGH,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.LEFT,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = true,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.ESCAPE,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = true,
+                isSeekSliderFocused = false,
+            ),
+        )
+
+        // Non-TV devices keep Left/Right seeking even while controls are visible
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_BACKWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.LEFT,
+                isTelevisionMode = false,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = false,
+            ),
+        )
+    }
+
+    @Test
+    fun fullscreenTvFocusRestore_anchorsExactControlAfterHideWakeAndSubPanels() {
+        assertEquals(
+            FullscreenTvFocusTarget.TRACKS_BUTTON,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = true,
+                wasControlsVisible = true,
+                controlsVisible = true,
+                wasTrackPickerOpen = true,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.SPEED_BUTTON,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = true,
+                wasControlsVisible = true,
+                controlsVisible = true,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = true,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.PLAY_PAUSE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = true,
+                wasControlsVisible = false,
+                controlsVisible = true,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.ROOT_HIDDEN_ANCHOR,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = true,
+                wasControlsVisible = true,
+                controlsVisible = false,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        // Non-TV or while Track Picker is open -> do not steal focus
+        assertEquals(
+            FullscreenTvFocusTarget.NONE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = true,
+                wasControlsVisible = true,
+                controlsVisible = true,
+                wasTrackPickerOpen = false,
+                showTrackPicker = true,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.NONE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = false,
+                wasControlsVisible = false,
+                controlsVisible = true,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
             ),
         )
     }

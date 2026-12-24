@@ -26,6 +26,7 @@ enum class ShortcutKey {
     Z,
     LEFT_BRACKET,
     RIGHT_BRACKET,
+    DPAD_CENTER,
 }
 
 /**
@@ -59,6 +60,24 @@ enum class WheelShortcutAction {
     SWITCH_TARGET,
     APPLY,
     DISMISS,
+}
+
+enum class FullscreenTvFocusTarget {
+    NONE,
+    ROOT_HIDDEN_ANCHOR,
+    PLAY_PAUSE,
+    TRACKS_BUTTON,
+    SPEED_BUTTON,
+}
+
+enum class FullscreenTvKeyAction {
+    PASS_THROUGH,
+    PASS_THROUGH_AND_BUMP,
+    WAKE_CONTROLS,
+    SEEK_BACKWARD,
+    SEEK_FORWARD,
+    TOGGLE_PLAY_PAUSE,
+    DISMISS_OVERLAY_OR_EXIT,
 }
 
 data class ShortcutGuideEntry(
@@ -207,6 +226,94 @@ object StudioShortcutResolver {
             ShortcutKey.TAB -> WheelShortcutAction.SWITCH_TARGET
             ShortcutKey.ENTER -> WheelShortcutAction.APPLY
             else -> null
+        }
+    }
+
+    /**
+     * Routes key presses inside the Fullscreen Video Player:
+     * - Dedicated media keys always control playback regardless of control visibility.
+     * - On Android TV with controls **visible**: D-pad arrows move focus across buttons while
+     *   resetting the auto-hide timer; Left/Right scrub smoothly by `skipStepSeconds` only when
+     *   the seek slider itself holds focus.
+     * - On Android TV with controls **hidden**: OK/Center/Enter/Up/Down wake controls back up
+     *   with focus on Play/Pause, and Left/Right seek playback.
+     * - On phones/tablets/PCs: Left/Right seek playback as usual.
+     */
+    fun resolveFullscreenTvKey(
+        key: ShortcutKey?,
+        isTelevisionMode: Boolean,
+        controlsVisible: Boolean,
+        showTrackPicker: Boolean,
+        isSeekSliderFocused: Boolean,
+    ): FullscreenTvKeyAction {
+        if (key == null) return FullscreenTvKeyAction.PASS_THROUGH
+        return when (key) {
+            ShortcutKey.ESCAPE, ShortcutKey.F -> FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT
+            ShortcutKey.MEDIA_REWIND -> FullscreenTvKeyAction.SEEK_BACKWARD
+            ShortcutKey.MEDIA_FAST_FORWARD -> FullscreenTvKeyAction.SEEK_FORWARD
+            ShortcutKey.SPACE,
+            ShortcutKey.K,
+            ShortcutKey.MEDIA_PLAY_PAUSE,
+            ShortcutKey.MEDIA_PLAY,
+            ShortcutKey.MEDIA_PAUSE,
+            -> if (!showTrackPicker) {
+                FullscreenTvKeyAction.TOGGLE_PLAY_PAUSE
+            } else {
+                FullscreenTvKeyAction.PASS_THROUGH
+            }
+            else -> when {
+                showTrackPicker -> FullscreenTvKeyAction.PASS_THROUGH
+                isTelevisionMode && !controlsVisible -> when (key) {
+                    ShortcutKey.LEFT -> FullscreenTvKeyAction.SEEK_BACKWARD
+                    ShortcutKey.RIGHT -> FullscreenTvKeyAction.SEEK_FORWARD
+                    ShortcutKey.UP,
+                    ShortcutKey.DOWN,
+                    ShortcutKey.DPAD_CENTER,
+                    ShortcutKey.ENTER,
+                    -> FullscreenTvKeyAction.WAKE_CONTROLS
+                    else -> FullscreenTvKeyAction.PASS_THROUGH
+                }
+                isTelevisionMode -> when {
+                    isSeekSliderFocused && key == ShortcutKey.LEFT -> FullscreenTvKeyAction.SEEK_BACKWARD
+                    isSeekSliderFocused && key == ShortcutKey.RIGHT -> FullscreenTvKeyAction.SEEK_FORWARD
+                    key == ShortcutKey.LEFT ||
+                        key == ShortcutKey.RIGHT ||
+                        key == ShortcutKey.UP ||
+                        key == ShortcutKey.DOWN ||
+                        key == ShortcutKey.DPAD_CENTER ||
+                        key == ShortcutKey.ENTER ||
+                        key == ShortcutKey.TAB -> FullscreenTvKeyAction.PASS_THROUGH_AND_BUMP
+                    else -> FullscreenTvKeyAction.PASS_THROUGH
+                }
+                else -> when (key) {
+                    ShortcutKey.LEFT -> FullscreenTvKeyAction.SEEK_BACKWARD
+                    ShortcutKey.RIGHT -> FullscreenTvKeyAction.SEEK_FORWARD
+                    else -> FullscreenTvKeyAction.PASS_THROUGH
+                }
+            }
+        }
+    }
+
+    /**
+     * Picks the exact TV focus anchor when fullscreen control or sub-panel visibility changes so
+     * D-pad focus never falls into limbo after auto-hide, wake, or dismissing Tracks/Speed.
+     */
+    fun resolveFullscreenRestoreTarget(
+        isTelevisionMode: Boolean,
+        wasControlsVisible: Boolean,
+        controlsVisible: Boolean,
+        wasTrackPickerOpen: Boolean,
+        showTrackPicker: Boolean,
+        wasSpeedStripOpen: Boolean,
+        showSpeedStrip: Boolean,
+    ): FullscreenTvFocusTarget {
+        if (!isTelevisionMode || showTrackPicker) return FullscreenTvFocusTarget.NONE
+        return when {
+            wasTrackPickerOpen -> FullscreenTvFocusTarget.TRACKS_BUTTON
+            wasSpeedStripOpen && !showSpeedStrip && controlsVisible -> FullscreenTvFocusTarget.SPEED_BUTTON
+            !wasControlsVisible && controlsVisible -> FullscreenTvFocusTarget.PLAY_PAUSE
+            wasControlsVisible && !controlsVisible -> FullscreenTvFocusTarget.ROOT_HIDDEN_ANCHOR
+            else -> FullscreenTvFocusTarget.NONE
         }
     }
 

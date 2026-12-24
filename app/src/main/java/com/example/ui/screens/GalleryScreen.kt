@@ -517,7 +517,7 @@ fun ClipDetailPlayerOverlay(
     val dialogFocusRequester = remember { FocusRequester() }
     val primaryActionFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(clip.id, isTelevisionMode) {
+    LaunchedEffect(clip.id, clip.savedToGallery, isTelevisionMode) {
         if (isTelevisionMode) {
             runCatching { primaryActionFocusRequester.requestFocus() }
         } else {

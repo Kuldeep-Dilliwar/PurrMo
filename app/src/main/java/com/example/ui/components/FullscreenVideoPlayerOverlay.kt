@@ -79,6 +79,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,7 +116,10 @@ import com.example.engine.SubtitleTrackConverter
 import com.example.engine.SwipeControlKind
 import com.example.engine.TrimPlaybackController
 import com.example.engine.VideoScaleMode
+import com.example.ui.input.FullscreenTvFocusTarget
+import com.example.ui.input.FullscreenTvKeyAction
 import com.example.ui.input.ShortcutKey
+import com.example.ui.input.StudioShortcutResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -166,7 +171,11 @@ fun FullscreenVideoPlayerOverlay(
 
     val playerHolder = remember { FullscreenPlayerHolder() }
     val seekGate = remember(request.videoUri) { TrimPlaybackController.SeekGate() }
+    val rootHiddenFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val tracksButtonFocusRequester = remember { FocusRequester() }
+    val speedButtonFocusRequester = remember { FocusRequester() }
+    var isSeekSliderFocused by remember { mutableStateOf(false) }
 
     var isPrepared by remember(request.videoUri) { mutableStateOf(false) }
     var isPlaying by remember(request.videoUri) { mutableStateOf(false) }
@@ -254,6 +263,7 @@ fun FullscreenVideoPlayerOverlay(
     val currentZoomScale by rememberUpdatedState(zoomScale)
     val currentOverlaysOpen by rememberUpdatedState(showTrackPicker || showSpeedStrip)
     val currentIsSwipeDragging by rememberUpdatedState(isSwipeDragging)
+    val currentIsSeekSliderFocused by rememberUpdatedState(isSeekSliderFocused)
 
     fun readCurrentBrightness(): Float {
         val winBrightness = hostActivity?.window?.attributes?.screenBrightness
@@ -605,7 +615,49 @@ fun FullscreenVideoPlayerOverlay(
     // Request TV remote focus cleanly on open
     LaunchedEffect(isTelevisionMode) {
         if (isTelevisionMode) {
-            runCatching { playPauseFocusRequester.requestFocus() }
+            repeat(5) {
+                if (runCatching { playPauseFocusRequester.requestFocus() }.isSuccess) {
+                    return@LaunchedEffect
+                }
+                delay(20L)
+            }
+        }
+    }
+
+    // Track previous control/sub-panel state so TV focus restores deterministically
+    var prevControlsVisible by remember { mutableStateOf(controlsVisible) }
+    var prevTrackPickerOpen by remember { mutableStateOf(showTrackPicker) }
+    var prevSpeedStripOpen by remember { mutableStateOf(showSpeedStrip) }
+
+    LaunchedEffect(isTelevisionMode, controlsVisible, showTrackPicker, showSpeedStrip) {
+        if (!controlsVisible || showTrackPicker) {
+            isSeekSliderFocused = false
+        }
+        val target = StudioShortcutResolver.resolveFullscreenRestoreTarget(
+            isTelevisionMode = isTelevisionMode,
+            wasControlsVisible = prevControlsVisible,
+            controlsVisible = controlsVisible,
+            wasTrackPickerOpen = prevTrackPickerOpen,
+            showTrackPicker = showTrackPicker,
+            wasSpeedStripOpen = prevSpeedStripOpen,
+            showSpeedStrip = showSpeedStrip,
+        )
+        prevControlsVisible = controlsVisible
+        prevTrackPickerOpen = showTrackPicker
+        prevSpeedStripOpen = showSpeedStrip
+
+        val requester = when (target) {
+            FullscreenTvFocusTarget.NONE -> return@LaunchedEffect
+            FullscreenTvFocusTarget.ROOT_HIDDEN_ANCHOR -> rootHiddenFocusRequester
+            FullscreenTvFocusTarget.PLAY_PAUSE -> playPauseFocusRequester
+            FullscreenTvFocusTarget.TRACKS_BUTTON -> tracksButtonFocusRequester
+            FullscreenTvFocusTarget.SPEED_BUTTON -> speedButtonFocusRequester
+        }
+        repeat(6) {
+            if (runCatching { requester.requestFocus() }.isSuccess) {
+                return@LaunchedEffect
+            }
+            delay(24L)
         }
     }
 
@@ -783,6 +835,8 @@ fun FullscreenVideoPlayerOverlay(
             .fillMaxSize()
             .background(palette.backdrop)
             .clipToBounds()
+            .focusRequester(rootHiddenFocusRequester)
+            .focusTarget()
             .purrModalFocusTrap()
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -800,8 +854,46 @@ fun FullscreenVideoPlayerOverlay(
                 }
             }
             .onPreviewKeyEvent { keyEvent ->
-                when (keyEvent.toShortcutKeyOrNull()) {
-                    ShortcutKey.ESCAPE, ShortcutKey.F -> {
+                val shortcutKey = keyEvent.toShortcutKeyOrNull() ?: return@onPreviewKeyEvent false
+                if (!showTrackPicker) {
+                    when (shortcutKey) {
+                        ShortcutKey.M -> {
+                            isMuted = !isMuted
+                            bumpInteraction()
+                            return@onPreviewKeyEvent true
+                        }
+                        ShortcutKey.Z -> {
+                            scaleMode = if (scaleMode == VideoScaleMode.FIT) VideoScaleMode.FILL else VideoScaleMode.FIT
+                            zoomScale = 1f
+                            panX = 0f
+                            panY = 0f
+                            bumpInteraction()
+                            return@onPreviewKeyEvent true
+                        }
+                        ShortcutKey.LEFT_BRACKET -> {
+                            playbackSpeed = FullscreenPlayerMath.stepSpeed(playbackSpeed, -1)
+                            bumpInteraction()
+                            return@onPreviewKeyEvent true
+                        }
+                        ShortcutKey.RIGHT_BRACKET -> {
+                            playbackSpeed = FullscreenPlayerMath.stepSpeed(playbackSpeed, 1)
+                            bumpInteraction()
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                }
+
+                when (
+                    StudioShortcutResolver.resolveFullscreenTvKey(
+                        key = shortcutKey,
+                        isTelevisionMode = isTelevisionMode,
+                        controlsVisible = controlsVisible,
+                        showTrackPicker = showTrackPicker,
+                        isSeekSliderFocused = currentIsSeekSliderFocused,
+                    )
+                ) {
+                    FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT -> {
                         when {
                             showTrackPicker -> showTrackPicker = false
                             showSpeedStrip -> showSpeedStrip = false
@@ -809,61 +901,27 @@ fun FullscreenVideoPlayerOverlay(
                         }
                         true
                     }
-                    ShortcutKey.SPACE,
-                    ShortcutKey.K,
-                    ShortcutKey.MEDIA_PLAY_PAUSE,
-                    ShortcutKey.MEDIA_PLAY,
-                    ShortcutKey.MEDIA_PAUSE,
-                    -> {
-                        if (!showTrackPicker) {
-                            togglePlayPause()
-                            true
-                        } else {
-                            false
-                        }
+                    FullscreenTvKeyAction.TOGGLE_PLAY_PAUSE -> {
+                        togglePlayPause()
+                        true
                     }
-                    ShortcutKey.MEDIA_REWIND -> {
+                    FullscreenTvKeyAction.SEEK_BACKWARD -> {
                         seekByDelta(-currentSkipStep * 1000L, showBurst = true)
                         true
                     }
-                    ShortcutKey.MEDIA_FAST_FORWARD -> {
+                    FullscreenTvKeyAction.SEEK_FORWARD -> {
                         seekByDelta(currentSkipStep * 1000L, showBurst = true)
                         true
                     }
-                    ShortcutKey.LEFT -> {
-                        if (isTelevisionMode && controlsVisible) return@onPreviewKeyEvent false
-                        seekByDelta(-currentSkipStep * 1000L, showBurst = true)
-                        true
-                    }
-                    ShortcutKey.RIGHT -> {
-                        if (isTelevisionMode && controlsVisible) return@onPreviewKeyEvent false
-                        seekByDelta(currentSkipStep * 1000L, showBurst = true)
-                        true
-                    }
-                    ShortcutKey.M -> {
-                        isMuted = !isMuted
+                    FullscreenTvKeyAction.WAKE_CONTROLS -> {
                         bumpInteraction()
                         true
                     }
-                    ShortcutKey.Z -> {
-                        scaleMode = if (scaleMode == VideoScaleMode.FIT) VideoScaleMode.FILL else VideoScaleMode.FIT
-                        zoomScale = 1f
-                        panX = 0f
-                        panY = 0f
+                    FullscreenTvKeyAction.PASS_THROUGH_AND_BUMP -> {
                         bumpInteraction()
-                        true
+                        false
                     }
-                    ShortcutKey.LEFT_BRACKET -> {
-                        playbackSpeed = FullscreenPlayerMath.stepSpeed(playbackSpeed, -1)
-                        bumpInteraction()
-                        true
-                    }
-                    ShortcutKey.RIGHT_BRACKET -> {
-                        playbackSpeed = FullscreenPlayerMath.stepSpeed(playbackSpeed, 1)
-                        bumpInteraction()
-                        true
-                    }
-                    else -> false
+                    FullscreenTvKeyAction.PASS_THROUGH -> false
                 }
             }
             .testTag("fullscreen_video_player"),
@@ -1308,6 +1366,7 @@ fun FullscreenVideoPlayerOverlay(
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .focusRequester(tracksButtonFocusRequester)
                             .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("fullscreen_tracks_button"),
@@ -1610,6 +1669,10 @@ fun FullscreenVideoPlayerOverlay(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .purrFocusRing(RoundedCornerShape(16.dp), scaleOnFocus = false)
+                                .onFocusChanged { state ->
+                                    isSeekSliderFocused = state.isFocused || state.hasFocus
+                                }
                                 .testTag("fullscreen_seek_slider"),
                         )
                         Text(
@@ -1668,6 +1731,7 @@ fun FullscreenVideoPlayerOverlay(
                                 },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .focusRequester(speedButtonFocusRequester)
                                     .purrFocusRing(CircleShape)
                                     .handHoverCursor()
                                     .testTag("fullscreen_speed_button"),

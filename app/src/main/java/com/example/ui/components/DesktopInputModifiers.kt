@@ -120,6 +120,7 @@ fun KeyEvent.toShortcutKeyOrNull(): ShortcutKey? {
         Key.Z -> ShortcutKey.Z
         Key.LeftBracket -> ShortcutKey.LEFT_BRACKET
         Key.RightBracket -> ShortcutKey.RIGHT_BRACKET
+        Key.DirectionCenter -> ShortcutKey.DPAD_CENTER
         else -> null
     }
 }
