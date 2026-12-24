@@ -347,8 +347,9 @@ fun VideoPlayerStage(
                 applyVolumeOnly(preparedPlayer)
                 absolutePosMs = startTarget
                 latestOnAbsolutePos?.invoke(startTarget)
-                if (currentScrubPreviewMs != null) {
-                    val scrubTarget = currentScrubPreviewMs!!.coerceAtLeast(0L)
+                val scrubPreviewSnapshot = currentScrubPreviewMs
+                if (scrubPreviewSnapshot != null) {
+                    val scrubTarget = scrubPreviewSnapshot.coerceAtLeast(0L)
                     seekGate.requestSeek(
                         targetMs = scrubTarget,
                         nowMs = SystemClock.elapsedRealtime(),

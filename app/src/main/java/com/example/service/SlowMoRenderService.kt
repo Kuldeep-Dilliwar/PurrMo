@@ -799,7 +799,20 @@ class SlowMoRenderService : Service() {
         stopSelf()
     }
 
+    override fun onTimeout(startId: Int) {
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+        } else {
+            0
+        }
+        handleForegroundTimeout(fgsType = fgsType)
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) {
+        handleForegroundTimeout(fgsType = fgsType)
+    }
+
+    private fun handleForegroundTimeout(fgsType: Int) {
         Log.w(TAG, "Foreground service timeout reached (type=$fgsType); stopping cleanly.")
         RenderServiceController.cancelAllFlag.set(true)
         RenderServiceController.cancelCurrentFlag.set(true)

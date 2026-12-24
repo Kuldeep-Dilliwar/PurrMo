@@ -37,7 +37,6 @@
     <string name="label_trim_range">Trim Highlight</string>
     <string name="label_speed_preset">Speed &amp; Mode</string>
     <string name="label_target_fps">Output Frame Rate</string>
-    <string name="fps_hw_guard_hint">Keeps full sharp resolution and auto-caps 120/240 fps to your phone\'s hardware encoder limit.</string>
     <string name="fps_already_smooth_hint">Source is already %1$d fps — try a higher FPS or Slow-Mo for extra silkiness!</string>
     <string name="fps_hw_capped_notice">Hardware capped %1$d fps → %2$d fps at %3$d×%4$d to keep video razor sharp.</string>
     <string name="fps_chip_cap_hint">Cap %1$d</string>
@@ -107,15 +106,8 @@
     <string name="subtitles_off_label">No Subtitles</string>
     <string name="subtitles_soft_hint">Soft toggleable MP4 subtitles (tx3g), synced to your trim &amp; speed — all tracks kept even if quiet in trim.</string>
     <string name="subtitles_bitmap_skipped_note">%1$d image-based subtitle track(s) (PGS/VobSub) can\'t be stored as MP4 text.</string>
-    <string name="speed_half_desc">2× slower · 1 GPU frame</string>
-    <string name="speed_quarter_desc">4× slower · 3 GPU frames</string>
-    <string name="speed_eighth_desc">8× slower · 7 GPU frames</string>
-    <string name="quality_fast">Fast</string>
-    <string name="quality_balanced">Balanced</string>
-    <string name="quality_silky">Silky</string>
     <string name="action_create_purrmo">Create PurrMo</string>
     <string name="action_boost_fps">Boost to %1$d fps</string>
-    <string name="action_new_edit">Edit Another</string>
     <string name="cd_play_pause">Play or pause video preview</string>
     <string name="preview_hw_boost_rendering">Hardware dedicated to rendering</string>
     <string name="preview_hw_boost_tap_to_play">Paused for max render speed · Tap to play</string>
@@ -129,7 +121,6 @@
     <string name="render_background_hint">Safe to switch apps or lock your screen — PurrMo will meow when it\'s ready!</string>
     <string name="action_run_in_background">Hide &amp; Run in Background</string>
     <string name="action_cancel_render">Cancel Render</string>
-    <string name="status_render_cancelled">Render cancelled gently.</string>
     <string name="notif_channel_progress_name">Slow-Mo Rendering</string>
     <string name="notif_channel_progress_desc">Live optical-flow progress while PurrMo renders in the background</string>
     <string name="notif_channel_complete_name">PurrMo Ready Alerts</string>
@@ -144,7 +135,6 @@
     <string name="action_save_gallery">Save to Gallery</string>
     <string name="action_saved_gallery">Saved in Gallery</string>
     <string name="action_share_clip">Share</string>
-    <string name="toast_saved_gallery">Saved to Movies/PurrMo in your Gallery!</string>
     <string name="toast_saved_device">Saved PurrMo clip to your chosen folder!</string>
     <string name="toast_save_failed">Could not save to Android Gallery.</string>
     <string name="toast_share_failed">Could not open Android Share Sheet for this clip.</string>
@@ -164,8 +154,6 @@
     <string name="dialog_cancel">Cancel</string>
     <string name="dialog_delete_title">Delete Clip?</string>
     <string name="dialog_delete_body">This removes the rendered clip from PurrMo on this device. Copies already saved to your system Gallery stay safe.</string>
-    <string name="toast_clip_deleted">Clip deleted.</string>
-    <string name="toast_clip_renamed">Clip renamed.</string>
     <string name="clip_benchmark_title">Render Performance</string>
     <string name="clip_benchmark_avg_speed">Avg Speed</string>
     <string name="clip_benchmark_total_time">Render Time</string>
@@ -218,14 +206,12 @@
     <string name="cd_wheel_increase_unit">Increase %1$s</string>
     <string name="cd_wheel_decrease_unit">Decrease %1$s</string>
     <string name="cd_wheel_nudge">Adjust active trim time by %1$s</string>
-    <string name="trim_wheel_nudge_label">Fine nudge</string>
 
     <!-- Incoming Share & Open With -->
     <string name="share_incoming_loaded">Meow! Shared video loaded in Studio — ready to purr-fect!</string>
     <string name="share_incoming_while_rendering">Loaded in Studio — trim &amp; tap Add to Queue while your current PurrMo finishes!</string>
     <string name="share_incoming_invalid">Could not open that shared video. Try sharing an MP4 or MOV clip.</string>
     <string name="studio_importing_shared">Importing video into Studio…</string>
-    <string name="action_render_busy">Waiting for current PurrMo to finish…</string>
 
     <!-- Keyboard, Mouse & TV Remote Shortcuts -->
     <string name="about_section_shortcuts">Keyboard, Mouse &amp; TV Remote</string>
@@ -233,11 +219,8 @@
     <string name="tooltip_about_licenses">About, Shortcuts &amp; Licenses</string>
     <string name="tooltip_toggle_theme">Switch Light / Velvet Berry Theme</string>
     <string name="tooltip_play_pause">Play / Pause (Space or K)</string>
-    <string name="tooltip_change_video">Pick another video</string>
-    <string name="tooltip_render_start">Start rendering (Ctrl + Enter)</string>
     <string name="tooltip_trim_in">Set Trim Start · Press I or open Time Wheel</string>
     <string name="tooltip_trim_out">Set Trim End · Press O or open Time Wheel</string>
-    <string name="tooltip_mute_toggle">Toggle soundtrack mute (M)</string>
     <string name="snackbar_shortcut_trim_in">Trim Start (In) set to %1$s</string>
     <string name="snackbar_shortcut_trim_out">Trim End (Out) set to %1$s</string>
     <string name="tv_no_video_picker_tip">No video file picker found on this TV. Try Sample Cat Clip, or install a TV file manager to browse local/USB videos!</string>
@@ -267,33 +250,22 @@
     <string name="cd_skip_forward">Skip forward %1$d seconds</string>
     <string name="cd_toggle_mute">Toggle audio mute</string>
     <string name="cd_toggle_fit_fill">Toggle fit or fill video scaling</string>
-    <string name="cd_toggle_landscape_lock">Toggle landscape orientation lock</string>
     <string name="cd_open_tracks">Audio and subtitle tracks</string>
-    <string name="cd_reset_zoom">Reset video zoom</string>
     <string name="tooltip_enter_fullscreen">Fullscreen player</string>
     <string name="fullscreen_scale_fit">Fit</string>
     <string name="fullscreen_scale_fill">Fill</string>
     <string name="fullscreen_skip_step_badge">%1$ds</string>
-    <string name="fullscreen_speed_title">Playback speed</string>
     <string name="fullscreen_tracks_title">Audio &amp; Subtitles</string>
     <string name="fullscreen_section_audio">Audio Tracks</string>
     <string name="fullscreen_section_subtitles">Subtitles</string>
-    <string name="fullscreen_audio_default">Original Audio</string>
     <string name="fullscreen_audio_none">No audio tracks detected in this clip.</string>
     <string name="fullscreen_subtitles_off">Off</string>
     <string name="fullscreen_subtitles_none">No embedded subtitles found in this clip.</string>
-    <string name="fullscreen_subtitles_loading">Loading subtitles…</string>
     <string name="fullscreen_zoom_reset_label">%1$.1f× · Reset</string>
-    <string name="fullscreen_orientation_locked">Landscape locked</string>
-    <string name="fullscreen_orientation_auto">Auto rotate</string>
     <string name="fullscreen_rotate_to_landscape">Rotate to landscape</string>
     <string name="fullscreen_rotate_to_portrait">Rotate to portrait</string>
     <string name="fullscreen_error_playback">Could not play this video in fullscreen.</string>
     <string name="fullscreen_trim_badge">Trimmed</string>
     <string name="fullscreen_brightness_level">Brightness %1$d percent</string>
     <string name="fullscreen_volume_level">Volume %1$d percent</string>
-
-    <!-- Errors -->
-    <string name="error_load_video">Could not open that video. Try another MP4 or MOV clip.</string>
-    <string name="error_render_generic">Rendering hit a snag. Try a shorter trim range or Fast smoothness.</string>
 </resources>

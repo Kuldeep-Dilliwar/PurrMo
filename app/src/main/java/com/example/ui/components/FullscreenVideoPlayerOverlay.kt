@@ -7,7 +7,6 @@ import android.content.pm.ActivityInfo
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
@@ -17,11 +16,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
-import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -85,7 +82,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -102,7 +98,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -165,7 +160,6 @@ fun FullscreenVideoPlayerOverlay(
     val palette = rememberFullscreenPlayerPalette()
     val isTelevisionMode = LocalIsTelevisionMode.current
     val hostActivity = remember(context) { context.findHostActivity() }
-    val dialogWindow = remember(view) { (view.parent as? DialogWindowProvider)?.window }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -211,7 +205,7 @@ fun FullscreenVideoPlayerOverlay(
     var swipeHudVisible by remember { mutableStateOf(false) }
     var swipeHudTick by remember { mutableLongStateOf(0L) }
     var brightnessNormalized by remember {
-        val currentWinBrightness = (dialogWindow ?: hostActivity?.window)?.attributes?.screenBrightness
+        val currentWinBrightness = hostActivity?.window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val sysBrightness = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -251,7 +245,7 @@ fun FullscreenVideoPlayerOverlay(
     val currentIsSwipeDragging by rememberUpdatedState(isSwipeDragging)
 
     fun readCurrentBrightness(): Float {
-        val winBrightness = (dialogWindow ?: hostActivity?.window)?.attributes?.screenBrightness
+        val winBrightness = hostActivity?.window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val sysBrightness = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -264,12 +258,11 @@ fun FullscreenVideoPlayerOverlay(
 
     fun applyWindowBrightness(normalized: Float) {
         val target = FullscreenGestureMath.normalizedToWindowBrightness(normalized)
-        listOfNotNull(dialogWindow, hostActivity?.window).distinct().forEach { win ->
-            val attrs = win.attributes
-            if (abs(attrs.screenBrightness - target) > 0.001f) {
-                attrs.screenBrightness = target
-                win.attributes = attrs
-            }
+        val win = hostActivity?.window ?: return
+        val attrs = win.attributes
+        if (abs(attrs.screenBrightness - target) > 0.001f) {
+            attrs.screenBrightness = target
+            win.attributes = attrs
         }
     }
 
@@ -441,6 +434,7 @@ fun FullscreenVideoPlayerOverlay(
                         )
                     }
                 }
+                else -> Unit
             }
         }
 
@@ -466,34 +460,19 @@ fun FullscreenVideoPlayerOverlay(
     }
 
     // Manage true edge-to-edge window, cutout mode, immersive system bars, brightness restore, & orientation
-    DisposableEffect(hostActivity, dialogWindow, view, palette.isDark) {
+    DisposableEffect(hostActivity, view, palette.isDark) {
         val window = hostActivity?.window
-        val targetWindow = dialogWindow ?: window
         val originalOrientation = hostActivity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         val originalActivityBrightness = window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        val originalDialogBrightness = dialogWindow?.attributes?.screenBrightness
-            ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val originalCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            targetWindow?.attributes?.layoutInDisplayCutoutMode
+            window?.attributes?.layoutInDisplayCutoutMode
                 ?: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
         } else {
             0
         }
 
-        targetWindow?.let { tw ->
-            if (dialogWindow != null) {
-                WindowCompat.setDecorFitsSystemWindows(tw, false)
-                tw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                tw.setGravity(Gravity.FILL)
-                tw.setBackgroundDrawable(ColorDrawable(palette.backdrop.toArgb()))
-                tw.setDimAmount(0f)
-                tw.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                tw.addFlags(
-                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                )
-            }
+        window?.let { tw ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val attrs = tw.attributes
                 attrs.layoutInDisplayCutoutMode =
@@ -505,7 +484,7 @@ fun FullscreenVideoPlayerOverlay(
             }
         }
 
-        val controller = targetWindow?.let { WindowCompat.getInsetsController(it, view) }
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         val originalLightStatus = controller?.isAppearanceLightStatusBars ?: false
         val originalLightNav = controller?.isAppearanceLightNavigationBars ?: false
         controller?.isAppearanceLightStatusBars = !palette.isDark
@@ -517,15 +496,10 @@ fun FullscreenVideoPlayerOverlay(
             controller?.isAppearanceLightStatusBars = originalLightStatus
             controller?.isAppearanceLightNavigationBars = originalLightNav
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && targetWindow != null) {
-                val attrs = targetWindow.attributes
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+                val attrs = window.attributes
                 attrs.layoutInDisplayCutoutMode = originalCutoutMode
-                targetWindow.attributes = attrs
-            }
-            if (dialogWindow != null) {
-                val attrs = dialogWindow.attributes
-                attrs.screenBrightness = originalDialogBrightness
-                dialogWindow.attributes = attrs
+                window.attributes = attrs
             }
             if (window != null) {
                 val attrs = window.attributes

@@ -533,15 +533,17 @@ object MultiTrackMediaRemuxer {
                 if (!decInputDone) {
                     val inIdx = decoder.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
-                        val buf = decoder.getInputBuffer(inIdx)!!
-                        val size = extractor.readSampleData(buf, 0)
-                        val pts = extractor.sampleTime
-                        if (size < 0 || pts > videoEndPtsUs + 50_000L) {
-                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            decInputDone = true
-                        } else {
-                            decoder.queueInputBuffer(inIdx, 0, size, pts, 0)
-                            extractor.advance()
+                        val buf = decoder.getInputBuffer(inIdx)
+                        if (buf != null) {
+                            val size = extractor.readSampleData(buf, 0)
+                            val pts = extractor.sampleTime
+                            if (size < 0 || pts > videoEndPtsUs + 50_000L) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                decInputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIdx, 0, size, pts, 0)
+                                extractor.advance()
+                            }
                         }
                     }
                 }
@@ -560,18 +562,20 @@ object MultiTrackMediaRemuxer {
                         val eos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val decPts = decInfo.presentationTimeUs
                         if (decInfo.size > 0 && decPts >= videoOriginPtsUs - 25_000L && decPts <= videoEndPtsUs + 25_000L) {
-                            val outBuf = decoder.getOutputBuffer(outIdx)!!
-                            outBuf.position(decInfo.offset)
-                            outBuf.limit(decInfo.offset + decInfo.size)
-                            val rawShorts = ShortArray(decInfo.size / 2)
-                            outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(rawShorts)
-                            val normalized = if (decodedChannels > 2) {
-                                downmixToStereo(rawShorts, decodedChannels)
-                            } else {
-                                rawShorts
+                            val outBuf = decoder.getOutputBuffer(outIdx)
+                            if (outBuf != null) {
+                                outBuf.position(decInfo.offset)
+                                outBuf.limit(decInfo.offset + decInfo.size)
+                                val rawShorts = ShortArray(decInfo.size / 2)
+                                outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(rawShorts)
+                                val normalized = if (decodedChannels > 2) {
+                                    downmixToStereo(rawShorts, decodedChannels)
+                                } else {
+                                    rawShorts
+                                }
+                                pcmChunks.add(normalized)
+                                totalStereoOrMonoSamples += normalized.size
                             }
-                            pcmChunks.add(normalized)
-                            totalStereoOrMonoSamples += normalized.size
                         }
                         decoder.releaseOutputBuffer(outIdx, false)
                         if (eos) decOutputDone = true
@@ -657,18 +661,20 @@ object MultiTrackMediaRemuxer {
                 if (!encInputDone) {
                     val inIdx = encoder.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
-                        val buf = encoder.getInputBuffer(inIdx)!!
-                        buf.clear()
-                        val remaining = pcmBytes.size - srcBytePos
-                        if (remaining <= 0) {
-                            encoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            encInputDone = true
-                        } else {
-                            val toCopy = min(remaining, buf.capacity())
-                            val ptsUs = ((srcBytePos / (2L * outChannels)) * 1_000_000L) / sampleRate.toLong()
-                            buf.put(pcmBytes, srcBytePos, toCopy)
-                            encoder.queueInputBuffer(inIdx, 0, toCopy, ptsUs, 0)
-                            srcBytePos += toCopy
+                        val buf = encoder.getInputBuffer(inIdx)
+                        if (buf != null) {
+                            buf.clear()
+                            val remaining = pcmBytes.size - srcBytePos
+                            if (remaining <= 0) {
+                                encoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                encInputDone = true
+                            } else {
+                                val toCopy = min(remaining, buf.capacity())
+                                val ptsUs = ((srcBytePos / (2L * outChannels)) * 1_000_000L) / sampleRate.toLong()
+                                buf.put(pcmBytes, srcBytePos, toCopy)
+                                encoder.queueInputBuffer(inIdx, 0, toCopy, ptsUs, 0)
+                                srcBytePos += toCopy
+                            }
                         }
                     }
                 }
@@ -681,15 +687,17 @@ object MultiTrackMediaRemuxer {
                         val eos = (encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val isConfig = (encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         if (encInfo.size > 0) {
-                            val outBuf = encoder.getOutputBuffer(outIdx)!!
-                            outBuf.position(encInfo.offset)
-                            outBuf.limit(encInfo.offset + encInfo.size)
-                            val copy = ByteArray(encInfo.size)
-                            outBuf.get(copy)
-                            if (isConfig && ascBytes == null) {
-                                ascBytes = copy
-                            } else if (!isConfig) {
-                                packets.add(EncodedPacket(bytes = copy, ptsUs = encInfo.presentationTimeUs))
+                            val outBuf = encoder.getOutputBuffer(outIdx)
+                            if (outBuf != null) {
+                                outBuf.position(encInfo.offset)
+                                outBuf.limit(encInfo.offset + encInfo.size)
+                                val copy = ByteArray(encInfo.size)
+                                outBuf.get(copy)
+                                if (isConfig && ascBytes == null) {
+                                    ascBytes = copy
+                                } else if (!isConfig) {
+                                    packets.add(EncodedPacket(bytes = copy, ptsUs = encInfo.presentationTimeUs))
+                                }
                             }
                         }
                         encoder.releaseOutputBuffer(outIdx, false)

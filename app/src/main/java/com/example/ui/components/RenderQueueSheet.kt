@@ -318,8 +318,9 @@ fun RenderQueueSheet(
                         ) {
                             val etaLabel = RenderProgressTracker.formatEtaShort(activeProgress?.estimatedRemainingMs)
                             val etaText = if (etaLabel != null) "$etaLabel · " else ""
-                            val liveFpsText = if ((activeProgress?.currentFps ?: 0f) >= 0.5f) {
-                                " · ${String.format(Locale.US, "%.1f", activeProgress!!.currentFps)} fps"
+                            val currentFps = activeProgress?.currentFps ?: 0f
+                            val liveFpsText = if (currentFps >= 0.5f) {
+                                " · ${String.format(Locale.US, "%.1f", currentFps)} fps"
                             } else {
                                 ""
                             }

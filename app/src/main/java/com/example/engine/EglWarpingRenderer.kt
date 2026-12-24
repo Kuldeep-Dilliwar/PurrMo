@@ -169,7 +169,7 @@ class EglWarpingRenderer(
             require(chosen && numConfigs[0] > 0 && configs[0] != null) { "Unable to choose GLES 3.0 EGLConfig" }
         }
 
-        val config = configs[0]!!
+        val config = configs[0] ?: error("Unable to choose GLES 3.0 EGLConfig")
         val contextAttribs = intArrayOf(
             EGL14.EGL_CONTEXT_CLIENT_VERSION, 3,
             EGL14.EGL_NONE,

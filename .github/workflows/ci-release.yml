@@ -93,7 +93,7 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 20 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, 4K Audio Remux, Trim Wheel & Playback, Quality, Queue, Share, Progress, Benchmarks, Export Routing, FPS/Audio Sync, Hardware, Desktop Input, Tooltips, Android TV & Picker Fallback, Storage Security & Licenses)
+      - name: Run all 23 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, 4K Audio Remux, Trim Wheel & Playback, Quality, Queue, Share, Progress, Benchmarks, Export Routing, FPS/Audio Sync, Hardware, Desktop Input, Tooltips, Android TV & Picker Fallback, Storage Security, Temp Cache, Fullscreen Player & Gestures, Licenses)
         run: >-
           gradle :app:testDebugUnitTest
           --tests "com.example.DenseOpticalFlowTest"
@@ -115,6 +115,9 @@ jobs:
           --tests "com.example.PurrTooltipPlacementTest"
           --tests "com.example.TvSupportAndPickerTest"
           --tests "com.example.ClipStorageSecurityTest"
+          --tests "com.example.PurrTempCacheAndZeroCopyTest"
+          --tests "com.example.FullscreenPlayerMathTest"
+          --tests "com.example.FullscreenGestureMathTest"
           --tests "com.example.OpenSourceLicensesTest"
 
       - name: Run Android Lint quality gate
