@@ -16,6 +16,8 @@ import com.example.engine.SmoothnessPreset
 import com.example.engine.SpeedPreset
 import com.example.engine.TargetFpsPreset
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * Immutable snapshot of a user-configured slow-motion render job so queuing multiple clips (or
  * different trims/speeds/qualities of the same video) never mutates jobs waiting in the queue.
@@ -36,6 +38,7 @@ data class QueuedRenderJob(
     val muteAudio: Boolean,
     val preserveSubtitles: Boolean = true,
     val previewBitmap: Bitmap? = null,
+    val batchGeneration: Long = 0L,
 ) {
     val trimmedDurationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(0L)
@@ -80,6 +83,137 @@ data class EnqueueOutcome(
     val startedImmediately: Boolean,
     val queuePosition: Int,
 )
+
+enum class CancelCurrentOutcome {
+    NO_ACTIVE_JOB,
+    CANCELLING_SINGLE,
+    CANCELLING_ADVANCING_QUEUE,
+}
+
+/**
+ * Pure-Kotlin coordinator providing isolated per-job cancellation tokens and monotonic batch
+ * generations so:
+ * - Cancelling one job never leaks into or gets cleared by another queued job.
+ * - Cancelling a batch permanently invalidates all older jobs' progress callbacks, DB inserts,
+ *   and notification updates even while a blocking audio/video codec finishes unwinding.
+ * - Starting a brand-new batch while an old batch is unwinding runs cleanly on a new generation.
+ */
+class RenderCancelCoordinator {
+    private val lock = Any()
+    private var currentGeneration: Long = 0L
+    private var cancelledThroughGeneration: Long = 0L
+    private val jobTokens: MutableMap<Long, AtomicBoolean> = mutableMapOf()
+    private val jobGenerations: MutableMap<Long, Long> = mutableMapOf()
+
+    fun beginNewBatch(): Long = synchronized(lock) {
+        currentGeneration += 1L
+        currentGeneration
+    }
+
+    fun currentOrStartGeneration(): Long = synchronized(lock) {
+        if (currentGeneration <= cancelledThroughGeneration) {
+            currentGeneration += 1L
+        }
+        currentGeneration
+    }
+
+    fun registerJob(jobId: Long, batchGeneration: Long): AtomicBoolean = synchronized(lock) {
+        jobGenerations[jobId] = batchGeneration
+        val existing = jobTokens[jobId]
+        if (existing != null) {
+            if (batchGeneration <= cancelledThroughGeneration) {
+                existing.set(true)
+            }
+            existing
+        } else {
+            AtomicBoolean(batchGeneration <= cancelledThroughGeneration).also {
+                jobTokens[jobId] = it
+            }
+        }
+    }
+
+    fun tokenForJob(jobId: Long, batchGeneration: Long): AtomicBoolean =
+        registerJob(jobId, batchGeneration)
+
+    fun cancelJob(jobId: Long) {
+        synchronized(lock) {
+            val token = jobTokens.getOrPut(jobId) { AtomicBoolean(false) }
+            token.set(true)
+        }
+    }
+
+    fun cancelAll(activeJobId: Long? = null): Long = synchronized(lock) {
+        cancelledThroughGeneration = maxOf(cancelledThroughGeneration, currentGeneration)
+        if (activeJobId != null) {
+            jobTokens.getOrPut(activeJobId) { AtomicBoolean(false) }.set(true)
+        }
+        jobTokens.values.forEach { it.set(true) }
+        cancelledThroughGeneration
+    }
+
+    fun isBatchCancelled(batchGeneration: Long): Boolean = synchronized(lock) {
+        batchGeneration <= cancelledThroughGeneration
+    }
+
+    fun isCurrentBatchCancelled(): Boolean = synchronized(lock) {
+        currentGeneration <= cancelledThroughGeneration
+    }
+
+    fun isJobCancelled(
+        jobId: Long,
+        batchGeneration: Long,
+        token: AtomicBoolean? = null,
+    ): Boolean = synchronized(lock) {
+        batchGeneration <= cancelledThroughGeneration ||
+            token?.get() == true ||
+            jobTokens[jobId]?.get() == true
+    }
+
+    fun shouldAcceptProgress(
+        jobId: Long,
+        batchGeneration: Long,
+        activeJobId: Long?,
+        token: AtomicBoolean? = null,
+    ): Boolean = synchronized(lock) {
+        activeJobId == jobId &&
+            batchGeneration > cancelledThroughGeneration &&
+            token?.get() != true &&
+            jobTokens[jobId]?.get() != true
+    }
+
+    fun shouldCommitJobOutput(
+        jobId: Long,
+        batchGeneration: Long,
+        token: AtomicBoolean? = null,
+    ): Boolean = !isJobCancelled(jobId, batchGeneration, token)
+
+    fun shouldPostProgressNotification(
+        isServiceActive: Boolean,
+        jobId: Long,
+        batchGeneration: Long,
+        activeJobId: Long?,
+        token: AtomicBoolean? = null,
+    ): Boolean = isServiceActive && shouldAcceptProgress(jobId, batchGeneration, activeJobId, token)
+
+    fun releaseJob(jobId: Long) {
+        synchronized(lock) {
+            jobTokens.remove(jobId)
+            jobGenerations.remove(jobId)
+        }
+    }
+}
+
+/**
+ * Pure, deterministic helper for mapping a "Cancel Current" click to UI feedback outcome.
+ */
+fun resolveCancelCurrentOutcome(
+    hasActiveJob: Boolean,
+    pendingCount: Int,
+): CancelCurrentOutcome = when {
+    !hasActiveJob -> CancelCurrentOutcome.NO_ACTIVE_JOB
+    pendingCount > 0 -> CancelCurrentOutcome.CANCELLING_ADVANCING_QUEUE
+    else -> CancelCurrentOutcome.CANCELLING_SINGLE
+}
 
 /**
  * Pure, deterministic list operations for editing the PurrMo render queue priority.

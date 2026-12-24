@@ -779,7 +779,12 @@ object SlowMoVideoProcessor {
                         }
 
                         if (!merged) {
-                            if (willIncludeAudio && !isCancelled.get()) {
+                            if (isCancelled.get()) {
+                                runCatching { outputFile.delete() }
+                                runCatching { videoTempFile.delete() }
+                                throw RenderCancelledException()
+                            }
+                            if (willIncludeAudio) {
                                 audioDroppedWarning = true
                                 Log.w(TAG, "All audio remux tiers failed; saving video-only output for ${targetWidth}×${targetHeight}@${outputFps}fps")
                             }
@@ -787,6 +792,11 @@ object SlowMoVideoProcessor {
                         }
                         runCatching { videoTempFile.delete() }
                     } else if (targetFile == videoTempFile && videoTempFile.exists()) {
+                        if (isCancelled.get()) {
+                            runCatching { outputFile.delete() }
+                            runCatching { videoTempFile.delete() }
+                            throw RenderCancelledException()
+                        }
                         videoTempFile.copyTo(outputFile, overwrite = true)
                         runCatching { videoTempFile.delete() }
                     }
@@ -810,7 +820,13 @@ object SlowMoVideoProcessor {
                         ),
                     )
 
+                    if (isCancelled.get()) {
+                        throw RenderCancelledException()
+                    }
                     val thumbPath = MediaExportHelper.saveThumbnailForVideo(context, outputFile, thumbnailFile)
+                    if (isCancelled.get()) {
+                        throw RenderCancelledException()
+                    }
                     val outputDurationMs = ((outputFrameCount.toLong() * 1000L) / outputFps.toLong()).coerceAtLeast(300L)
                     val totalElapsedMs = (System.currentTimeMillis() - renderStartMs).coerceAtLeast(1L)
                     val avgRenderFps = (outputFrameCount * 1000f) / totalElapsedMs.toFloat()
@@ -1645,6 +1661,7 @@ object SlowMoAudioMuxer {
             if (isNormalSpeed) {
                 val sampleTotal = outFrames * channelCount
                 for (s in 0 until sampleTotal) {
+                    if ((s and 0x3FFF) == 0 && isCancelled.get()) return false
                     val v = flatPcm[s].toInt()
                     stretchedBytes[byteCursor++] = (v and 0xFF).toByte()
                     stretchedBytes[byteCursor++] = ((v shr 8) and 0xFF).toByte()
@@ -1653,6 +1670,7 @@ object SlowMoAudioMuxer {
                 // Linear interpolation time-stretch locked to actualVideoDurationUs
                 val effectiveStretchRatio = outFrames.toFloat() / inFrames.toFloat()
                 for (f in 0 until outFrames) {
+                    if ((f and 0x3FFF) == 0 && isCancelled.get()) return false
                     val srcPos = f / effectiveStretchRatio
                     val i0 = srcPos.toInt().coerceIn(0, inFrames - 1)
                     val i1 = (i0 + 1).coerceIn(0, inFrames - 1)
@@ -1666,6 +1684,7 @@ object SlowMoAudioMuxer {
                     }
                 }
             }
+            if (isCancelled.get()) return false
             onAudioProgress?.invoke(0.55f)
 
             // 2. Encode clean AAC-LC and mux with 4K-safe video copy

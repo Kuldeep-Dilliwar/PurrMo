@@ -331,6 +331,12 @@ object PurrMoNotifications {
         }
     }
 
+    fun cancelProgressNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_PROGRESS)
+        }
+    }
+
     internal fun createSingleTaskMainIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or

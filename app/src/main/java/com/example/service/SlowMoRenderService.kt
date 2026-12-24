@@ -79,8 +79,7 @@ object RenderServiceController {
     private val _queueSnapshot = MutableStateFlow(RenderQueueSnapshot())
     val queueSnapshot: StateFlow<RenderQueueSnapshot> = _queueSnapshot.asStateFlow()
 
-    internal val cancelCurrentFlag = AtomicBoolean(false)
-    internal val cancelAllFlag = AtomicBoolean(false)
+    internal val cancelCoordinator = RenderCancelCoordinator()
     internal val isServiceActive = AtomicBoolean(false)
     internal val isDrainLoopRunning = AtomicBoolean(false)
 
@@ -89,6 +88,7 @@ object RenderServiceController {
     private var pendingQueueInternal: MutableList<QueuedRenderJob> = mutableListOf()
     private var completedInBatchInternal: MutableList<SlowMoClipEntity> = mutableListOf()
     private var batchTotalCountInternal: Int = 0
+    private var lastCompletedBatchGenerationInternal: Long = 0L
     @Volatile
     private var activeStudioInputPath: String? = null
 
@@ -102,35 +102,47 @@ object RenderServiceController {
     fun enqueueRender(context: Context, request: RenderJobRequest): EnqueueOutcome {
         val appContext = context.applicationContext
         val jobId = jobIdCounter.getAndIncrement()
-        val queuedJob = QueuedRenderJob(
-            jobId = jobId,
-            inputUri = request.inputUri,
-            displayName = request.displayName,
-            trimStartMs = request.trimStartMs,
-            trimEndMs = request.trimEndMs,
-            speedPreset = request.speedPreset,
-            smoothnessPreset = request.smoothnessPreset,
-            outputQuality = request.outputQuality,
-            targetFpsPreset = request.targetFpsPreset,
-            customTargetFps = request.customTargetFps,
-            engineMode = request.engineMode,
-            gpuThermalMode = request.gpuThermalMode,
-            muteAudio = request.muteAudio,
-            preserveSubtitles = request.preserveSubtitles,
-            previewBitmap = request.previewBitmap,
-        )
 
         val shouldStartService: Boolean
         val queuePosition: Int
 
         synchronized(lock) {
-            cancelAllFlag.set(false)
             val alreadyBusy = activeJobInternal != null || isDrainLoopRunning.get()
-            if (!alreadyBusy) {
+            val startingFreshBatch = activeJobInternal == null &&
+                pendingQueueInternal.isEmpty() &&
+                cancelCoordinator.isCurrentBatchCancelled()
+            val batchGeneration = if (!alreadyBusy || startingFreshBatch) {
                 completedInBatchInternal.clear()
                 batchTotalCountInternal = 1
+                cancelCoordinator.beginNewBatch()
+            } else {
+                batchTotalCountInternal += 1
+                cancelCoordinator.currentOrStartGeneration()
+            }
+
+            val queuedJob = QueuedRenderJob(
+                jobId = jobId,
+                inputUri = request.inputUri,
+                displayName = request.displayName,
+                trimStartMs = request.trimStartMs,
+                trimEndMs = request.trimEndMs,
+                speedPreset = request.speedPreset,
+                smoothnessPreset = request.smoothnessPreset,
+                outputQuality = request.outputQuality,
+                targetFpsPreset = request.targetFpsPreset,
+                customTargetFps = request.customTargetFps,
+                engineMode = request.engineMode,
+                gpuThermalMode = request.gpuThermalMode,
+                muteAudio = request.muteAudio,
+                preserveSubtitles = request.preserveSubtitles,
+                previewBitmap = request.previewBitmap,
+                batchGeneration = batchGeneration,
+            )
+            cancelCoordinator.registerJob(jobId, batchGeneration)
+
+            if (!alreadyBusy || startingFreshBatch) {
                 pendingQueueInternal.add(queuedJob)
-                shouldStartService = true
+                shouldStartService = !isServiceActive.get() && !isDrainLoopRunning.get()
                 queuePosition = 1
                 _renderState.value = RenderState.Rendering(
                     RenderProgress(
@@ -143,7 +155,6 @@ object RenderServiceController {
                 )
             } else {
                 pendingQueueInternal.add(queuedJob)
-                batchTotalCountInternal += 1
                 shouldStartService = !isServiceActive.get() && !isDrainLoopRunning.get()
                 queuePosition = pendingQueueInternal.size + (if (activeJobInternal != null) 1 else 0)
             }
@@ -224,55 +235,94 @@ object RenderServiceController {
 
     /**
      * Cancels ONLY the currently rendering clip; if other clips are queued, the queue advances
-     * automatically to the next clip.
+     * automatically to the next clip without leaking cancellation.
      */
-    fun cancelCurrentJob(context: Context) {
-        cancelCurrentFlag.set(true)
-        if (!isServiceActive.get() && !isDrainLoopRunning.get()) {
-            synchronized(lock) {
+    fun cancelCurrentJob(context: Context): CancelCurrentOutcome {
+        val appContext = context.applicationContext
+        val outcome: CancelCurrentOutcome
+        val shouldClearImmediately: Boolean
+        synchronized(lock) {
+            val active = activeJobInternal
+            val pendingCount = pendingQueueInternal.size
+            outcome = resolveCancelCurrentOutcome(
+                hasActiveJob = active != null,
+                pendingCount = pendingCount,
+            )
+            if (active != null) {
+                cancelCoordinator.cancelJob(active.jobId)
+            }
+            shouldClearImmediately = pendingCount == 0 &&
+                (active != null || !isServiceActive.get() && !isDrainLoopRunning.get())
+            if (shouldClearImmediately) {
                 activeJobInternal = null
                 activeProgressInternal = null
                 publishQueueSnapshotLocked()
+                _renderState.value = RenderState.Idle
             }
-            _renderState.value = RenderState.Idle
-        } else if (isServiceActive.get()) {
-            val intent = Intent(context.applicationContext, SlowMoRenderService::class.java).apply {
+        }
+
+        if (shouldClearImmediately) {
+            PurrMoNotifications.cancelProgressNotification(appContext)
+        }
+
+        if (isServiceActive.get()) {
+            val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
                 action = SlowMoRenderService.ACTION_CANCEL_CURRENT
             }
-            runCatching { context.applicationContext.startService(intent) }
+            runCatching { appContext.startService(intent) }
         }
+        return outcome
+    }
+
+    internal fun markCurrentJobCancelled() {
+        synchronized(lock) {
+            val active = activeJobInternal
+            if (active != null) {
+                cancelCoordinator.cancelJob(active.jobId)
+                if (pendingQueueInternal.isEmpty()) {
+                    activeJobInternal = null
+                    activeProgressInternal = null
+                    publishQueueSnapshotLocked()
+                    _renderState.value = RenderState.Idle
+                }
+            }
+        }
+    }
+
+    /**
+     * Synchronously cancels the active clip, clears all queued clips, updates UI state, and
+     * dismisses the ongoing progress notification so late callbacks cannot resurrect Cancel.
+     */
+    internal fun abortBatchSynchronously(appContext: Context, terminalState: RenderState) {
+        synchronized(lock) {
+            cancelCoordinator.cancelAll(activeJobInternal?.jobId)
+            pendingQueueInternal.clear()
+            activeJobInternal = null
+            activeProgressInternal = null
+            batchTotalCountInternal = completedInBatchInternal.size
+            publishQueueSnapshotLocked()
+            _renderState.value = terminalState
+        }
+        PurrMoNotifications.cancelProgressNotification(appContext)
     }
 
     /**
      * Cancels the currently rendering clip AND clears all waiting queued clips.
      */
     fun cancelAll(context: Context) {
-        cancelAllFlag.set(true)
-        cancelCurrentFlag.set(true)
-        synchronized(lock) {
-            pendingQueueInternal.clear()
-            batchTotalCountInternal = completedInBatchInternal.size + (if (activeJobInternal != null) 1 else 0)
-            publishQueueSnapshotLocked()
-        }
+        val appContext = context.applicationContext
+        abortBatchSynchronously(appContext, RenderState.Idle)
         fallbackDrainJob?.cancel()
         fallbackDrainJob = null
 
         if (isServiceActive.get()) {
-            val appContext = context.applicationContext
             val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
                 action = SlowMoRenderService.ACTION_CANCEL_ALL
             }
             runCatching { appContext.startService(intent) }
         } else {
-            synchronized(lock) {
-                activeJobInternal = null
-                activeProgressInternal = null
-                publishQueueSnapshotLocked()
-            }
-            _renderState.value = RenderState.Idle
-            val appCtx = context.applicationContext
             fallbackScope.launch {
-                runCatching { MediaExportHelper.sweepUnusedTempCache(appCtx) }
+                runCatching { MediaExportHelper.sweepUnusedTempCache(appContext) }
             }
         }
     }
@@ -319,59 +369,102 @@ object RenderServiceController {
     }
 
     internal fun pollNextJob(): QueuedRenderJob? = synchronized(lock) {
-        if (cancelAllFlag.get() || pendingQueueInternal.isEmpty()) {
-            activeJobInternal = null
-            activeProgressInternal = null
-            publishQueueSnapshotLocked()
-            null
-        } else {
-            val next = pendingQueueInternal.removeAt(0)
-            cancelCurrentFlag.set(false)
-            activeJobInternal = next
+        while (pendingQueueInternal.isNotEmpty()) {
+            val candidate = pendingQueueInternal.removeAt(0)
+            if (cancelCoordinator.isJobCancelled(candidate.jobId, candidate.batchGeneration)) {
+                cancelCoordinator.releaseJob(candidate.jobId)
+                continue
+            }
+            cancelCoordinator.registerJob(candidate.jobId, candidate.batchGeneration)
+            activeJobInternal = candidate
             activeProgressInternal = RenderProgress(
                 fraction = 0f,
                 currentSourceFrame = 0,
                 estimatedSourceFrames = 1,
                 generatedOutputFrames = 0,
-                stageLabel = "Preparing \"${next.displayName}\"…",
+                stageLabel = "Preparing \"${candidate.displayName}\"…",
             )
             publishQueueSnapshotLocked()
-            next
+            return@synchronized candidate
         }
+        activeJobInternal = null
+        activeProgressInternal = null
+        publishQueueSnapshotLocked()
+        null
     }
 
-    internal fun recordJobCompleted(entity: SlowMoClipEntity): Pair<Int, List<SlowMoClipEntity>> =
+    internal fun recordJobCompleted(job: QueuedRenderJob, entity: SlowMoClipEntity): Pair<Int, List<SlowMoClipEntity>> =
         synchronized(lock) {
             completedInBatchInternal.add(entity)
-            activeJobInternal = null
-            activeProgressInternal = null
+            lastCompletedBatchGenerationInternal = job.batchGeneration
+            if (activeJobInternal?.jobId == job.jobId) {
+                activeJobInternal = null
+                activeProgressInternal = null
+            }
             val remaining = pendingQueueInternal.size
             publishQueueSnapshotLocked()
             remaining to completedInBatchInternal.toList()
         }
 
-    internal fun recordJobEndedWithoutClip(): Int = synchronized(lock) {
-        activeJobInternal = null
-        activeProgressInternal = null
+    internal fun recordJobEndedWithoutClip(jobId: Long): Int = synchronized(lock) {
+        if (activeJobInternal?.jobId == jobId) {
+            activeJobInternal = null
+            activeProgressInternal = null
+        }
         val remaining = pendingQueueInternal.size
         publishQueueSnapshotLocked()
         remaining
     }
 
-    internal fun updateActiveProgress(progress: RenderProgress) {
-        synchronized(lock) {
-            activeProgressInternal = progress
-            publishQueueSnapshotLocked()
+    internal fun updateActiveProgress(
+        job: QueuedRenderJob,
+        jobCancelToken: AtomicBoolean,
+        progress: RenderProgress,
+    ): Boolean = synchronized(lock) {
+        if (!cancelCoordinator.shouldAcceptProgress(
+                jobId = job.jobId,
+                batchGeneration = job.batchGeneration,
+                activeJobId = activeJobInternal?.jobId,
+                token = jobCancelToken,
+            )
+        ) {
+            return@synchronized false
         }
+        activeProgressInternal = progress
+        publishQueueSnapshotLocked()
         _renderState.value = RenderState.Rendering(progress)
+        true
     }
 
-    internal fun snapshotBatchCompleted(): List<SlowMoClipEntity> = synchronized(lock) {
-        completedInBatchInternal.toList()
+    internal fun shouldPostProgressNotification(
+        job: QueuedRenderJob,
+        jobCancelToken: AtomicBoolean? = null,
+    ): Boolean = synchronized(lock) {
+        cancelCoordinator.shouldPostProgressNotification(
+            isServiceActive = isServiceActive.get(),
+            jobId = job.jobId,
+            batchGeneration = job.batchGeneration,
+            activeJobId = activeJobInternal?.jobId,
+            token = jobCancelToken,
+        )
+    }
+
+    internal fun snapshotBatchCompletedIfNotCancelled(): List<SlowMoClipEntity> = synchronized(lock) {
+        if (completedInBatchInternal.size >= 2 &&
+            !cancelCoordinator.isBatchCancelled(lastCompletedBatchGenerationInternal)
+        ) {
+            completedInBatchInternal.toList()
+        } else {
+            emptyList()
+        }
     }
 
     internal fun hasQueuedOrActive(): Boolean = synchronized(lock) {
         activeJobInternal != null || pendingQueueInternal.isNotEmpty()
+    }
+
+    internal fun hasActiveJob(): Boolean = synchronized(lock) {
+        activeJobInternal != null
     }
 
     internal fun runInProcessQueueFallback(appContext: Context) {
@@ -380,7 +473,7 @@ object RenderServiceController {
         fallbackDrainJob = fallbackScope.launch {
             var wakeLock: PowerManager.WakeLock? = null
             try {
-                while (!cancelAllFlag.get()) {
+                while (true) {
                     val job = pollNextJob() ?: break
                     releaseSafeWakeLock(wakeLock)
                     wakeLock = acquireSafeWakeLock(appContext)
@@ -390,11 +483,11 @@ object RenderServiceController {
                         onNotificationUpdate = null,
                     )
                 }
-                val batchDone = snapshotBatchCompleted()
-                if (batchDone.size >= 2 && !cancelAllFlag.get()) {
+                val batchDone = snapshotBatchCompletedIfNotCancelled()
+                if (batchDone.size >= 2) {
                     PurrMoNotifications.postBatchAllDoneNotification(appContext, batchDone)
                 }
-                if (_renderState.value is RenderState.Rendering) {
+                if (!hasQueuedOrActive() && _renderState.value is RenderState.Rendering) {
                     _renderState.value = RenderState.Idle
                 }
             } finally {
@@ -407,8 +500,9 @@ object RenderServiceController {
     internal suspend fun executeSingleJob(
         appContext: Context,
         job: QueuedRenderJob,
-        onNotificationUpdate: ((QueuedRenderJob, RenderProgress, RenderQueueSnapshot) -> Unit)?,
+        onNotificationUpdate: ((QueuedRenderJob, AtomicBoolean, RenderProgress, RenderQueueSnapshot) -> Unit)?,
     ) {
+        val jobCancelToken = cancelCoordinator.tokenForJob(job.jobId, job.batchGeneration)
         val timestamp = System.currentTimeMillis()
         val clipsDir = MediaExportHelper.getClipsDirectory(appContext)
         val outVideo = File(clipsDir, "purrmo_${timestamp}_${job.jobId}.mp4")
@@ -416,6 +510,10 @@ object RenderServiceController {
         var lastNotifTimeMs = 0L
 
         try {
+            if (cancelCoordinator.isJobCancelled(job.jobId, job.batchGeneration, jobCancelToken)) {
+                throw RenderCancelledException()
+            }
+
             val result = SlowMoVideoProcessor.processVideo(
                 context = appContext,
                 inputUri = job.inputUri,
@@ -432,18 +530,22 @@ object RenderServiceController {
                 gpuThermalMode = job.gpuThermalMode,
                 muteAudio = job.muteAudio,
                 preserveSubtitles = job.preserveSubtitles,
-                isCancelled = cancelCurrentFlag,
+                isCancelled = jobCancelToken,
                 onProgress = { progress ->
-                    updateActiveProgress(progress)
-                    if (onNotificationUpdate != null) {
+                    val accepted = updateActiveProgress(job, jobCancelToken, progress)
+                    if (accepted && onNotificationUpdate != null) {
                         val now = System.currentTimeMillis()
                         if (now - lastNotifTimeMs >= 600L || progress.fraction >= 0.99f) {
                             lastNotifTimeMs = now
-                            onNotificationUpdate(job, progress, _queueSnapshot.value)
+                            onNotificationUpdate(job, jobCancelToken, progress, _queueSnapshot.value)
                         }
                     }
                 },
             )
+
+            if (!cancelCoordinator.shouldCommitJobOutput(job.jobId, job.batchGeneration, jobCancelToken)) {
+                throw RenderCancelledException()
+            }
 
             val modeSuffix = when {
                 job.speedPreset.isFpsBoostOnly -> "${result.fps}fps Boost"
@@ -475,8 +577,11 @@ object RenderServiceController {
             val insertedId = repository.insertClip(entity)
             val savedEntity = entity.copy(id = insertedId)
 
-            val (remainingInQueue, _) = recordJobCompleted(savedEntity)
-            if (remainingInQueue == 0) {
+            val (remainingInQueue, _) = recordJobCompleted(job, savedEntity)
+            if (!cancelCoordinator.shouldCommitJobOutput(job.jobId, job.batchGeneration, jobCancelToken)) {
+                return
+            }
+            if (remainingInQueue == 0 && !hasActiveJob()) {
                 updateState(
                     RenderState.Completed(
                         clip = savedEntity,
@@ -495,21 +600,28 @@ object RenderServiceController {
         } catch (_: RenderCancelledException) {
             runCatching { if (outVideo.exists()) outVideo.delete() }
             runCatching { if (outThumb.exists()) outThumb.delete() }
-            val remaining = recordJobEndedWithoutClip()
-            if (remaining == 0 || cancelAllFlag.get()) {
+            val remaining = recordJobEndedWithoutClip(job.jobId)
+            if (remaining == 0 && !hasActiveJob() && _renderState.value is RenderState.Rendering) {
                 updateState(RenderState.Idle)
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "Slow-mo render failed for job ${job.jobId}", t)
             runCatching { if (outVideo.exists()) outVideo.delete() }
             runCatching { if (outThumb.exists()) outThumb.delete() }
-            val remaining = recordJobEndedWithoutClip()
-            val msg = t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness."
-            if (remaining == 0) {
-                updateState(RenderState.Error(msg))
+            val remaining = recordJobEndedWithoutClip(job.jobId)
+            if (cancelCoordinator.isJobCancelled(job.jobId, job.batchGeneration, jobCancelToken)) {
+                if (remaining == 0 && !hasActiveJob() && _renderState.value is RenderState.Rendering) {
+                    updateState(RenderState.Idle)
+                }
+            } else {
+                Log.e(TAG, "Slow-mo render failed for job ${job.jobId}", t)
+                val msg = t.localizedMessage ?: "Rendering hit a snag. Try a shorter trim or Fast smoothness."
+                if (remaining == 0 && !hasActiveJob()) {
+                    updateState(RenderState.Error(msg))
+                }
+                PurrMoNotifications.postErrorNotification(appContext, job.displayName, msg)
             }
-            PurrMoNotifications.postErrorNotification(appContext, job.displayName, msg)
         } finally {
+            cancelCoordinator.releaseJob(job.jobId)
             // Immediately sweep any unreferenced staged input or orphaned scratch file
             runCatching { MediaExportHelper.sweepUnusedTempCache(appContext) }
         }
@@ -586,15 +698,18 @@ class SlowMoRenderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL_CURRENT -> {
-                RenderServiceController.cancelCurrentFlag.set(true)
+                RenderServiceController.markCurrentJobCancelled()
+                if (!RenderServiceController.hasQueuedOrActive()) {
+                    notifUpdateJob?.cancel()
+                    finishServiceCleanly()
+                }
                 return START_NOT_STICKY
             }
 
             ACTION_CANCEL_ALL -> {
-                RenderServiceController.cancelAllFlag.set(true)
-                RenderServiceController.cancelCurrentFlag.set(true)
+                RenderServiceController.abortBatchSynchronously(applicationContext, RenderState.Idle)
                 drainJob?.cancel()
-                RenderServiceController.updateState(RenderState.Idle)
+                notifUpdateJob?.cancel()
                 finishServiceCleanly()
                 return START_NOT_STICKY
             }
@@ -604,7 +719,7 @@ class SlowMoRenderService : Service() {
                 val active = snap.activeJob
                 val prog = snap.activeProgress
                 if (active != null && prog != null) {
-                    scheduleProgressNotificationAsync(active, prog, snap)
+                    scheduleProgressNotificationAsync(active, null, prog, snap)
                 }
                 return START_NOT_STICKY
             }
@@ -663,32 +778,38 @@ class SlowMoRenderService : Service() {
 
         drainJob = serviceScope.launch {
             try {
-                while (!RenderServiceController.cancelAllFlag.get()) {
+                while (true) {
                     val job = RenderServiceController.pollNextJob() ?: break
 
                     // Renew WakeLock before each clip so multi-clip screen-off batches never sleep
                     RenderServiceController.releaseSafeWakeLock(wakeLock)
                     wakeLock = RenderServiceController.acquireSafeWakeLock(this@SlowMoRenderService)
 
+                    val jobToken = RenderServiceController.cancelCoordinator.tokenForJob(
+                        job.jobId,
+                        job.batchGeneration,
+                    )
                     val snap = RenderServiceController.queueSnapshot.value
                     snap.activeProgress?.let { prog ->
-                        scheduleProgressNotificationAsync(job, prog, snap)
+                        scheduleProgressNotificationAsync(job, jobToken, prog, snap)
                     }
 
                     RenderServiceController.executeSingleJob(
                         appContext = applicationContext,
                         job = job,
-                        onNotificationUpdate = { activeJob, progress, currentSnap ->
-                            scheduleProgressNotificationAsync(activeJob, progress, currentSnap)
+                        onNotificationUpdate = { activeJob, activeToken, progress, currentSnap ->
+                            scheduleProgressNotificationAsync(activeJob, activeToken, progress, currentSnap)
                         },
                     )
                 }
 
-                val batchCompleted = RenderServiceController.snapshotBatchCompleted()
-                if (batchCompleted.size >= 2 && !RenderServiceController.cancelAllFlag.get()) {
+                val batchCompleted = RenderServiceController.snapshotBatchCompletedIfNotCancelled()
+                if (batchCompleted.size >= 2) {
                     PurrMoNotifications.postBatchAllDoneNotification(applicationContext, batchCompleted)
                 }
-                if (RenderServiceController.renderState.value is RenderState.Rendering) {
+                if (!RenderServiceController.hasQueuedOrActive() &&
+                    RenderServiceController.renderState.value is RenderState.Rendering
+                ) {
                     RenderServiceController.updateState(RenderState.Idle)
                 }
             } finally {
@@ -701,16 +822,23 @@ class SlowMoRenderService : Service() {
     /**
      * Offloads Binder IPC `NotificationManager.notify` calls onto [Dispatchers.IO] so the
      * dedicated EGL render thread is NEVER blocked while the phone is locked or in Doze.
+     * Re-checks active/cancel state before launching and immediately before posting so a dying
+     * audio/video thread can never resurrect an ongoing notification after Cancel.
      */
     private fun scheduleProgressNotificationAsync(
         job: QueuedRenderJob,
+        jobCancelToken: AtomicBoolean?,
         progress: RenderProgress,
         snapshot: RenderQueueSnapshot,
     ) {
         if (!PurrMoNotifications.canPostNotifications(this)) return
+        if (!RenderServiceController.shouldPostProgressNotification(job, jobCancelToken)) return
         if (notifUpdateJob?.isActive == true) return
         notifUpdateJob = notifScope.launch {
             runCatching {
+                if (!RenderServiceController.shouldPostProgressNotification(job, jobCancelToken)) {
+                    return@launch
+                }
                 val notif = PurrMoNotifications.buildProgressNotification(
                     context = this@SlowMoRenderService,
                     clipTitle = job.displayName,
@@ -719,6 +847,9 @@ class SlowMoRenderService : Service() {
                     totalInBatch = snapshot.batchTotalCount,
                     waitingCount = snapshot.pendingCount,
                 )
+                if (!RenderServiceController.shouldPostProgressNotification(job, jobCancelToken)) {
+                    return@launch
+                }
                 PurrMoNotifications.notifySafely(
                     this@SlowMoRenderService,
                     PurrMoNotifications.NOTIFICATION_ID_PROGRESS,
@@ -796,6 +927,7 @@ class SlowMoRenderService : Service() {
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
+        PurrMoNotifications.cancelProgressNotification(this)
         stopSelf()
     }
 
@@ -814,10 +946,10 @@ class SlowMoRenderService : Service() {
 
     private fun handleForegroundTimeout(fgsType: Int) {
         Log.w(TAG, "Foreground service timeout reached (type=$fgsType); stopping cleanly.")
-        RenderServiceController.cancelAllFlag.set(true)
-        RenderServiceController.cancelCurrentFlag.set(true)
         drainJob?.cancel()
-        RenderServiceController.updateState(
+        notifUpdateJob?.cancel()
+        RenderServiceController.abortBatchSynchronously(
+            applicationContext,
             RenderState.Error("Background render reached the system time limit. Try shorter clips."),
         )
         finishServiceCleanly()
@@ -826,8 +958,12 @@ class SlowMoRenderService : Service() {
     override fun onDestroy() {
         RenderServiceController.isServiceActive.set(false)
         RenderServiceController.isDrainLoopRunning.set(false)
-        RenderServiceController.cancelAllFlag.set(true)
-        RenderServiceController.cancelCurrentFlag.set(true)
+        val terminal = if (RenderServiceController.renderState.value is RenderState.Error) {
+            RenderServiceController.renderState.value
+        } else {
+            RenderState.Idle
+        }
+        RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
         drainJob?.cancel()
         notifUpdateJob?.cancel()
         RenderServiceController.releaseSafeWakeLock(wakeLock)

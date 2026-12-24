@@ -312,6 +312,7 @@ object MultiTrackMediaRemuxer {
                 val muxIdx = muxAudioTracks[i]
                 var lastPts = -1L
                 for (pkt in preparedAudioTracks[i].packets) {
+                    if (isCancelled.get()) return false
                     val safePts = pkt.ptsUs.coerceAtLeast(if (lastPts < 0L) 0L else lastPts + 1L)
                     lastPts = safePts
                     muxer.writeSample(
@@ -328,6 +329,7 @@ object MultiTrackMediaRemuxer {
                 if (isCancelled.get()) return false
                 val muxIdx = muxSubtitleTracks[i]
                 for (sample in preparedSubtitleTracks[i].samples) {
+                    if (isCancelled.get()) return false
                     muxer.writeSample(
                         trackIndex = muxIdx,
                         data = sample.payload,
@@ -609,6 +611,7 @@ object MultiTrackMediaRemuxer {
             var bytePos = 0
             if (speedFactor >= 0.99f) {
                 for (f in 0 until outFrames) {
+                    if ((f and 0x3FFF) == 0 && isCancelled.get()) return null
                     for (ch in 0 until outChannels) {
                         val v = flatPcm[f * outChannels + ch].toInt()
                         pcmBytes[bytePos++] = (v and 0xFF).toByte()
@@ -618,6 +621,7 @@ object MultiTrackMediaRemuxer {
             } else {
                 val ratio = outFrames.toFloat() / inFrames.toFloat()
                 for (f in 0 until outFrames) {
+                    if ((f and 0x3FFF) == 0 && isCancelled.get()) return null
                     val srcPos = f / ratio
                     val i0 = srcPos.toInt().coerceIn(0, inFrames - 1)
                     val i1 = (i0 + 1).coerceIn(0, inFrames - 1)
@@ -632,6 +636,7 @@ object MultiTrackMediaRemuxer {
                     }
                 }
             }
+            if (isCancelled.get()) return null
 
             // Encode PCM to AAC-LC
             val encBitrate = if (speedFactor >= 0.99f) 192_000 else 128_000

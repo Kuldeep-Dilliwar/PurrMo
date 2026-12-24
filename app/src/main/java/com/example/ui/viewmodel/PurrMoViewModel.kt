@@ -509,12 +509,22 @@ class PurrMoViewModel(
     }
 
     fun cancelRender() {
-        RenderServiceController.cancelCurrentJob(getApplication())
-        _uiState.update {
-            it.copy(
-                isRenderDialogMinimized = true,
-                snackbarMessage = "Render cancelled gently.",
-            )
+        val outcome = RenderServiceController.cancelCurrentJob(getApplication())
+        val app = getApplication<Application>()
+        _uiState.update { state ->
+            when (outcome) {
+                com.example.service.CancelCurrentOutcome.CANCELLING_ADVANCING_QUEUE -> state.copy(
+                    isRenderDialogMinimized = false,
+                    snackbarMessage = app.getString(com.example.R.string.queue_cancelling_current_snackbar),
+                )
+                com.example.service.CancelCurrentOutcome.CANCELLING_SINGLE -> state.copy(
+                    isRenderDialogMinimized = true,
+                    snackbarMessage = app.getString(com.example.R.string.render_cancelled_snackbar),
+                )
+                com.example.service.CancelCurrentOutcome.NO_ACTIVE_JOB -> state.copy(
+                    isRenderDialogMinimized = true,
+                )
+            }
         }
     }
 
