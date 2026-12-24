@@ -286,6 +286,8 @@
     <string name="fullscreen_zoom_reset_label">%1$.1f× · Reset</string>
     <string name="fullscreen_orientation_locked">Landscape locked</string>
     <string name="fullscreen_orientation_auto">Auto rotate</string>
+    <string name="fullscreen_rotate_to_landscape">Rotate to landscape</string>
+    <string name="fullscreen_rotate_to_portrait">Rotate to portrait</string>
     <string name="fullscreen_error_playback">Could not play this video in fullscreen.</string>
     <string name="fullscreen_trim_badge">Trimmed</string>
     <string name="fullscreen_brightness_level">Brightness %1$d percent</string>

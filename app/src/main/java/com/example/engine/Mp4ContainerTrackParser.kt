@@ -21,8 +21,11 @@ object Mp4ContainerTrackParser {
 
     private val GENERIC_HANDLER_NAMES = setOf(
         "soundhandler",
+        "soundhandle",
         "videohandler",
+        "videohandle",
         "subtitlehandler",
+        "subtitlehandle",
         "core media audio",
         "core media video",
         "core media text",

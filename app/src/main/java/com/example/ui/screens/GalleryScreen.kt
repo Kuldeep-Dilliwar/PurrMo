@@ -138,7 +138,7 @@ fun GalleryScreen(
         clips.firstOrNull { it.id == selectedClipId }
     }
 
-    if (activeDetailClip != null) {
+    if (activeDetailClip != null && !isFullscreenActive) {
         ClipDetailPlayerDialog(
             clip = activeDetailClip,
             onDismiss = {

@@ -917,29 +917,21 @@ private fun PurrMoAppShell(
             )
         }
 
+        // Full-screen in-Activity overlay so it uses MainActivity's exact edge-to-edge window
+        // (avoids OEM floating Dialog clamping, dimmed host bleed, and clipped bottom controls).
         val activeFullscreenRequest = fullscreenRequest
         if (activeFullscreenRequest != null) {
-            Dialog(
-                onDismissRequest = { fullscreenRequest = null },
-                properties = DialogProperties(
-                    usePlatformDefaultWidth = false,
-                    decorFitsSystemWindows = false,
-                    dismissOnBackPress = false,
-                    dismissOnClickOutside = false,
-                ),
-            ) {
-                FullscreenVideoPlayerOverlay(
-                    request = activeFullscreenRequest,
-                    onExit = { lastPosMs ->
-                        if (activeTab == PurrMoDestination.STUDIO &&
-                            activeFullscreenRequest.videoUri == uiState.sourceVideo?.uri
-                        ) {
-                            livePlayheadMs = lastPosMs.coerceAtLeast(0L)
-                        }
-                        fullscreenRequest = null
-                    },
-                )
-            }
+            FullscreenVideoPlayerOverlay(
+                request = activeFullscreenRequest,
+                onExit = { lastPosMs ->
+                    if (activeTab == PurrMoDestination.STUDIO &&
+                        activeFullscreenRequest.videoUri == uiState.sourceVideo?.uri
+                    ) {
+                        livePlayheadMs = lastPosMs.coerceAtLeast(0L)
+                    }
+                    fullscreenRequest = null
+                },
+            )
         }
     }
     }

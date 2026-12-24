@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
@@ -16,9 +17,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -188,7 +192,6 @@ fun FullscreenVideoPlayerOverlay(
     }
     var skipStepSeconds by remember { mutableIntStateOf(FullscreenPlayerMath.DEFAULT_SKIP_STEP_SECONDS) }
     var isMuted by remember(request.videoUri) { mutableStateOf(request.initialMute) }
-    var isLandscapeLocked by remember { mutableStateOf(false) }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var showSpeedStrip by remember { mutableStateOf(false) }
@@ -459,20 +462,63 @@ fun FullscreenVideoPlayerOverlay(
         subtitleTrackOptions = subOpts
     }
 
-    // Manage immersive system bars, brightness restore, & orientation safely on exit
+    // Manage true edge-to-edge window, cutout mode, immersive system bars, brightness restore, & orientation
     DisposableEffect(hostActivity, dialogWindow, view) {
         val window = hostActivity?.window
+        val targetWindow = dialogWindow ?: window
         val originalOrientation = hostActivity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         val originalActivityBrightness = window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val originalDialogBrightness = dialogWindow?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        val controller = (dialogWindow ?: window)?.let { WindowCompat.getInsetsController(it, view) }
+        val originalCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            targetWindow?.attributes?.layoutInDisplayCutoutMode
+                ?: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        } else {
+            0
+        }
+
+        targetWindow?.let { tw ->
+            if (dialogWindow != null) {
+                WindowCompat.setDecorFitsSystemWindows(tw, false)
+                tw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                tw.setGravity(Gravity.FILL)
+                tw.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                tw.setDimAmount(0f)
+                tw.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                tw.addFlags(
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = tw.attributes
+                attrs.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                tw.attributes = attrs
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tw.isNavigationBarContrastEnforced = false
+            }
+        }
+
+        val controller = targetWindow?.let { WindowCompat.getInsetsController(it, view) }
+        val originalLightStatus = controller?.isAppearanceLightStatusBars ?: false
+        val originalLightNav = controller?.isAppearanceLightNavigationBars ?: false
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
+            controller?.isAppearanceLightStatusBars = originalLightStatus
+            controller?.isAppearanceLightNavigationBars = originalLightNav
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && targetWindow != null) {
+                val attrs = targetWindow.attributes
+                attrs.layoutInDisplayCutoutMode = originalCutoutMode
+                targetWindow.attributes = attrs
+            }
             if (dialogWindow != null) {
                 val attrs = dialogWindow.attributes
                 attrs.screenBrightness = originalDialogBrightness
@@ -507,16 +553,6 @@ fun FullscreenVideoPlayerOverlay(
         }
         onDispose {
             runCatching { context.contentResolver.unregisterContentObserver(observer) }
-        }
-    }
-
-    // Apply landscape lock toggle
-    LaunchedEffect(isLandscapeLocked, hostActivity) {
-        if (hostActivity == null) return@LaunchedEffect
-        hostActivity.requestedOrientation = if (isLandscapeLocked) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -1256,10 +1292,15 @@ fun FullscreenVideoPlayerOverlay(
                         }
                     }
 
-                    // Landscape Orientation Lock Toggle
+                    // One-Tap Portrait ↔ Landscape Rotation Toggle (no Activity restart!)
+                    val isCurrentlyLandscape = containerWPx > containerHPx
                     IconButton(
                         onClick = {
-                            isLandscapeLocked = !isLandscapeLocked
+                            hostActivity?.requestedOrientation = if (isCurrentlyLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
                             bumpInteraction()
                         },
                         modifier = Modifier
@@ -1268,19 +1309,15 @@ fun FullscreenVideoPlayerOverlay(
                             .testTag("fullscreen_rotate_lock_button"),
                     ) {
                         Icon(
-                            imageVector = if (isLandscapeLocked) {
-                                PurrMoIcons.ScreenLockLandscape
-                            } else {
-                                PurrMoIcons.ScreenRotation
-                            },
+                            imageVector = PurrMoIcons.ScreenRotation,
                             contentDescription = stringResource(
-                                if (isLandscapeLocked) {
-                                    R.string.fullscreen_orientation_locked
+                                if (isCurrentlyLandscape) {
+                                    R.string.fullscreen_rotate_to_portrait
                                 } else {
-                                    R.string.fullscreen_orientation_auto
+                                    R.string.fullscreen_rotate_to_landscape
                                 },
                             ),
-                            tint = if (isLandscapeLocked) {
+                            tint = if (isCurrentlyLandscape) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 Color(0xFFFFEEF4)
@@ -1301,7 +1338,7 @@ fun FullscreenVideoPlayerOverlay(
                         color = Color(0x9926141D),
                         border = BorderStroke(1.dp, Color(0x33FFD6E4)),
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(58.dp)
                             .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("fullscreen_rewind_button"),
@@ -1311,13 +1348,18 @@ fun FullscreenVideoPlayerOverlay(
                                 imageVector = PurrMoIcons.ReplayIcon,
                                 contentDescription = stringResource(R.string.cd_skip_backward, skipStepSeconds),
                                 tint = Color(0xFFFFEEF4),
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(32.dp),
                             )
                             Text(
                                 text = "$skipStepSeconds",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFFFFEEF4),
-                                modifier = Modifier.padding(top = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = Color(0xFFFFF8FA),
+                                modifier = Modifier.padding(top = 3.dp),
                             )
                         }
                     }
@@ -1350,7 +1392,7 @@ fun FullscreenVideoPlayerOverlay(
                         color = Color(0x9926141D),
                         border = BorderStroke(1.dp, Color(0x33FFD6E4)),
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(58.dp)
                             .purrFocusRing(CircleShape)
                             .handHoverCursor()
                             .testTag("fullscreen_forward_button"),
@@ -1360,13 +1402,18 @@ fun FullscreenVideoPlayerOverlay(
                                 imageVector = PurrMoIcons.ForwardIcon,
                                 contentDescription = stringResource(R.string.cd_skip_forward, skipStepSeconds),
                                 tint = Color(0xFFFFEEF4),
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(32.dp),
                             )
                             Text(
                                 text = "$skipStepSeconds",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFFFFEEF4),
-                                modifier = Modifier.padding(top = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = Color(0xFFFFF8FA),
+                                modifier = Modifier.padding(top = 3.dp),
                             )
                         }
                     }
