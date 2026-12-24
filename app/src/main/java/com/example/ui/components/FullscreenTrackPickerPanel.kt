@@ -77,6 +77,7 @@ fun FullscreenTrackPickerPanel(
     onSelectSubtitle: (FullscreenSubtitleTrackOption?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val palette = rememberFullscreenPlayerPalette()
     val closeFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { closeFocusRequester.requestFocus() }
@@ -85,7 +86,7 @@ fun FullscreenTrackPickerPanel(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x990D060A))
+            .background(palette.modalScrim)
             .pointerInput(onDismiss) {
                 detectTapGestures { onDismiss() }
             }
@@ -95,8 +96,8 @@ fun FullscreenTrackPickerPanel(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xF01C0E16),
-            border = BorderStroke(1.dp, Color(0x44FFD6E4)),
+            color = palette.glassSurfaceStrong,
+            border = BorderStroke(1.dp, palette.glassBorder),
             tonalElevation = 10.dp,
             shadowElevation = 16.dp,
             modifier = Modifier
@@ -120,7 +121,7 @@ fun FullscreenTrackPickerPanel(
                     Text(
                         text = stringResource(R.string.fullscreen_tracks_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFFFFEEF4),
+                        color = palette.contentPrimary,
                     )
                     IconButton(
                         onClick = onDismiss,
@@ -133,12 +134,12 @@ fun FullscreenTrackPickerPanel(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.action_close),
-                            tint = Color(0xFFFFEEF4),
+                            tint = palette.contentPrimary,
                         )
                     }
                 }
 
-                HorizontalDivider(color = Color(0x28FFD6E4))
+                HorizontalDivider(color = palette.divider)
 
                 Column(
                     modifier = Modifier
@@ -155,13 +156,13 @@ fun FullscreenTrackPickerPanel(
                         Icon(
                             imageVector = PurrMoIcons.AudioTrack,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primaryContainer,
+                            tint = palette.activeAccentTint,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = stringResource(R.string.fullscreen_section_audio),
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = palette.activeAccentTint,
                         )
                     }
 
@@ -169,7 +170,7 @@ fun FullscreenTrackPickerPanel(
                         Text(
                             text = stringResource(R.string.fullscreen_audio_none),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xB8FFE6EF),
+                            color = palette.contentMuted,
                             modifier = Modifier.padding(vertical = 4.dp),
                         )
                     } else {
@@ -178,6 +179,7 @@ fun FullscreenTrackPickerPanel(
                                 label = track.label,
                                 languageBadge = track.languageBadge,
                                 isSelected = track.mediaPlayerTrackIndex == selectedAudioTrackIndex,
+                                palette = palette,
                                 onClick = { onSelectAudio(track) },
                                 tag = "fullscreen_audio_track_${track.mediaPlayerTrackIndex}",
                             )
@@ -185,7 +187,7 @@ fun FullscreenTrackPickerPanel(
                     }
 
                     Spacer(modifier = Modifier.size(4.dp))
-                    HorizontalDivider(color = Color(0x20FFD6E4))
+                    HorizontalDivider(color = palette.divider)
                     Spacer(modifier = Modifier.size(2.dp))
 
                     // Subtitles section
@@ -200,19 +202,19 @@ fun FullscreenTrackPickerPanel(
                                 PurrMoIcons.SubtitlesOff
                             },
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primaryContainer,
+                            tint = palette.activeAccentTint,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = stringResource(R.string.fullscreen_section_subtitles),
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = palette.activeAccentTint,
                         )
                         if (isLoadingSubtitles) {
                             Spacer(modifier = Modifier.width(6.dp))
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                                color = palette.activeAccentTint,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
@@ -222,6 +224,7 @@ fun FullscreenTrackPickerPanel(
                         label = stringResource(R.string.fullscreen_subtitles_off),
                         languageBadge = null,
                         isSelected = selectedSubtitleId == null,
+                        palette = palette,
                         onClick = { onSelectSubtitle(null) },
                         tag = "fullscreen_subtitle_off",
                     )
@@ -230,7 +233,7 @@ fun FullscreenTrackPickerPanel(
                         Text(
                             text = stringResource(R.string.fullscreen_subtitles_none),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xB8FFE6EF),
+                            color = palette.contentMuted,
                             modifier = Modifier.padding(vertical = 2.dp),
                         )
                     } else {
@@ -239,6 +242,7 @@ fun FullscreenTrackPickerPanel(
                                 label = track.label,
                                 languageBadge = track.languageBadge,
                                 isSelected = track.id == selectedSubtitleId,
+                                palette = palette,
                                 onClick = { onSelectSubtitle(track) },
                                 tag = "fullscreen_subtitle_track_${track.id}",
                             )
@@ -255,20 +259,21 @@ private fun TrackOptionRow(
     label: String,
     languageBadge: String?,
     isSelected: Boolean,
+    palette: FullscreenPlayerPalette,
     onClick: () -> Unit,
     tag: String,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            MaterialTheme.colorScheme.primary.copy(alpha = if (palette.isDark) 0.28f else 0.14f)
         } else {
-            Color(0x16FFFFFF)
+            palette.rowUnselected
         },
         border = if (isSelected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+            BorderStroke(1.dp, palette.activeAccentTint.copy(alpha = 0.7f))
         } else {
-            BorderStroke(1.dp, Color(0x1AFFFFFF))
+            BorderStroke(1.dp, palette.rowBorderUnselected)
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -291,13 +296,13 @@ private fun TrackOptionRow(
                     color = if (isSelected) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        Color(0x33FFD6E4)
+                        palette.badgeUnselected
                     },
                 ) {
                     Text(
                         text = languageBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else Color(0xFFFFEEF4),
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else palette.contentPrimary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
@@ -307,7 +312,7 @@ private fun TrackOptionRow(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 ),
-                color = Color(0xFFFFEEF4),
+                color = palette.contentPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -316,7 +321,7 @@ private fun TrackOptionRow(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    tint = palette.activeAccentTint,
                     modifier = Modifier.size(18.dp),
                 )
             }

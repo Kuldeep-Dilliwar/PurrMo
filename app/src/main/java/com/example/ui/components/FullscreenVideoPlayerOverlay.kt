@@ -85,8 +85,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -160,6 +162,7 @@ fun FullscreenVideoPlayerOverlay(
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val viewConfiguration = LocalViewConfiguration.current
+    val palette = rememberFullscreenPlayerPalette()
     val isTelevisionMode = LocalIsTelevisionMode.current
     val hostActivity = remember(context) { context.findHostActivity() }
     val dialogWindow = remember(view) { (view.parent as? DialogWindowProvider)?.window }
@@ -463,7 +466,7 @@ fun FullscreenVideoPlayerOverlay(
     }
 
     // Manage true edge-to-edge window, cutout mode, immersive system bars, brightness restore, & orientation
-    DisposableEffect(hostActivity, dialogWindow, view) {
+    DisposableEffect(hostActivity, dialogWindow, view, palette.isDark) {
         val window = hostActivity?.window
         val targetWindow = dialogWindow ?: window
         val originalOrientation = hostActivity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -483,7 +486,7 @@ fun FullscreenVideoPlayerOverlay(
                 WindowCompat.setDecorFitsSystemWindows(tw, false)
                 tw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 tw.setGravity(Gravity.FILL)
-                tw.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                tw.setBackgroundDrawable(ColorDrawable(palette.backdrop.toArgb()))
                 tw.setDimAmount(0f)
                 tw.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 tw.addFlags(
@@ -505,8 +508,8 @@ fun FullscreenVideoPlayerOverlay(
         val controller = targetWindow?.let { WindowCompat.getInsetsController(it, view) }
         val originalLightStatus = controller?.isAppearanceLightStatusBars ?: false
         val originalLightNav = controller?.isAppearanceLightNavigationBars ?: false
-        controller?.isAppearanceLightStatusBars = false
-        controller?.isAppearanceLightNavigationBars = false
+        controller?.isAppearanceLightStatusBars = !palette.isDark
+        controller?.isAppearanceLightNavigationBars = !palette.isDark
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
 
@@ -749,14 +752,19 @@ fun FullscreenVideoPlayerOverlay(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(palette.backdrop)
             .clipToBounds()
             .purrModalFocusTrap()
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Move) {
+                        // Only wake controls on unpressed mouse/stylus hover — never on touch drags
+                        // so brightness/volume swipes stay quiet when controls are hidden.
+                        val isHoverMove = event.changes.any {
+                            (it.type == PointerType.Mouse || it.type == PointerType.Stylus) && !it.pressed
+                        }
+                        if (event.type == PointerEventType.Move && isHoverMove) {
                             bumpInteraction()
                         }
                     }
@@ -1045,7 +1053,7 @@ fun FullscreenVideoPlayerOverlay(
         // Loading Spinner
         if (!isPrepared && playbackError == null) {
             CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = palette.activeAccentTint,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(44.dp),
@@ -1056,8 +1064,8 @@ fun FullscreenVideoPlayerOverlay(
         playbackError?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color(0xCC26141D),
-                border = BorderStroke(1.dp, Color(0x44FFD6E4)),
+                color = palette.glassSurface,
+                border = BorderStroke(1.dp, palette.glassBorder),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(24.dp),
@@ -1065,7 +1073,7 @@ fun FullscreenVideoPlayerOverlay(
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFFFEEF4),
+                    color = palette.contentPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                 )
@@ -1083,8 +1091,9 @@ fun FullscreenVideoPlayerOverlay(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xB826141D),
-                border = BorderStroke(1.dp, Color(0x55FFD6E4)),
+                color = palette.glassSurface,
+                border = BorderStroke(1.dp, palette.glassBorder),
+                shadowElevation = 6.dp,
                 modifier = Modifier.testTag("fullscreen_seek_burst"),
             ) {
                 Column(
@@ -1094,13 +1103,13 @@ fun FullscreenVideoPlayerOverlay(
                     Icon(
                         imageVector = if (burstDirection < 0) PurrMoIcons.ReplayIcon else PurrMoIcons.ForwardIcon,
                         contentDescription = null,
-                        tint = Color(0xFFFFEEF4),
+                        tint = palette.contentPrimary,
                         modifier = Modifier.size(26.dp),
                     )
                     Text(
                         text = if (burstDirection < 0) "-${burstSeconds}s" else "+${burstSeconds}s",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color(0xFFFFEEF4),
+                        color = palette.contentPrimary,
                     )
                 }
             }
@@ -1144,13 +1153,14 @@ fun FullscreenVideoPlayerOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xBF12080E),
+                color = palette.subtitleBg,
+                border = if (!palette.isDark) BorderStroke(1.dp, palette.glassBorder) else null,
                 modifier = Modifier.testTag("fullscreen_subtitle_pill"),
             ) {
                 Text(
                     text = activeSubtitleText.orEmpty(),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = Color(0xFFFFF8FA),
+                    color = palette.subtitleText,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
@@ -1173,7 +1183,7 @@ fun FullscreenVideoPlayerOverlay(
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color(0xC810070C), Color.Transparent),
+                                colors = listOf(palette.topScrim, Color.Transparent),
                             ),
                         ),
                 )
@@ -1185,7 +1195,7 @@ fun FullscreenVideoPlayerOverlay(
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0xD910070C)),
+                                colors = listOf(Color.Transparent, palette.bottomScrim),
                             ),
                         ),
                 )
@@ -1210,7 +1220,7 @@ fun FullscreenVideoPlayerOverlay(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.cd_exit_fullscreen),
-                            tint = Color(0xFFFFEEF4),
+                            tint = palette.contentPrimary,
                         )
                     }
 
@@ -1218,7 +1228,7 @@ fun FullscreenVideoPlayerOverlay(
                         Text(
                             text = request.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFFFFEEF4),
+                            color = palette.contentPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1229,14 +1239,14 @@ fun FullscreenVideoPlayerOverlay(
                             Text(
                                 text = "${request.badgeLabel} · ${request.resolutionLabel}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xCCFFE0EC),
+                                color = palette.contentSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (isTrimmedPreview) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                                 ) {
                                     Text(
                                         text = stringResource(R.string.fullscreen_trim_badge),
@@ -1250,16 +1260,22 @@ fun FullscreenVideoPlayerOverlay(
                     }
 
                     // Audio & Subtitle Picker Button
+                    val tracksActive = selectedSubtitleId != null
                     Surface(
                         onClick = {
                             bumpInteraction()
                             showTrackPicker = true
                         },
                         shape = CircleShape,
-                        color = if (selectedSubtitleId != null) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                        color = if (tracksActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
                         } else {
-                            Color(0x5526141D)
+                            palette.glassSurfaceSubtle
+                        },
+                        border = if (!tracksActive && !palette.isDark) {
+                            BorderStroke(1.dp, palette.glassBorder)
+                        } else {
+                            null
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -1267,26 +1283,31 @@ fun FullscreenVideoPlayerOverlay(
                             .handHoverCursor()
                             .testTag("fullscreen_tracks_button"),
                     ) {
+                        val tracksTint = if (tracksActive) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            palette.contentPrimary
+                        }
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = if (selectedSubtitleId != null) {
+                                imageVector = if (tracksActive) {
                                     PurrMoIcons.Subtitles
                                 } else {
                                     PurrMoIcons.SubtitlesOff
                                 },
                                 contentDescription = stringResource(R.string.cd_open_tracks),
-                                tint = Color(0xFFFFEEF4),
+                                tint = tracksTint,
                                 modifier = Modifier.size(18.dp),
                             )
                             if (trackBadgeCount > 0) {
                                 Text(
                                     text = "$trackBadgeCount",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFFFFEEF4),
+                                    color = tracksTint,
                                 )
                             }
                         }
@@ -1318,9 +1339,9 @@ fun FullscreenVideoPlayerOverlay(
                                 },
                             ),
                             tint = if (isCurrentlyLandscape) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                palette.activeAccentTint
                             } else {
-                                Color(0xFFFFEEF4)
+                                palette.contentPrimary
                             },
                         )
                     }
@@ -1335,8 +1356,9 @@ fun FullscreenVideoPlayerOverlay(
                     Surface(
                         onClick = { seekByDelta(-skipStepSeconds * 1000L, showBurst = true) },
                         shape = CircleShape,
-                        color = Color(0x9926141D),
-                        border = BorderStroke(1.dp, Color(0x33FFD6E4)),
+                        color = palette.glassSurface,
+                        border = BorderStroke(1.dp, palette.glassBorder),
+                        shadowElevation = if (palette.isDark) 0.dp else 4.dp,
                         modifier = Modifier
                             .size(58.dp)
                             .purrFocusRing(CircleShape)
@@ -1347,7 +1369,7 @@ fun FullscreenVideoPlayerOverlay(
                             Icon(
                                 imageVector = PurrMoIcons.ReplayIcon,
                                 contentDescription = stringResource(R.string.cd_skip_backward, skipStepSeconds),
-                                tint = Color(0xFFFFEEF4),
+                                tint = palette.contentPrimary,
                                 modifier = Modifier.size(32.dp),
                             )
                             Text(
@@ -1358,7 +1380,7 @@ fun FullscreenVideoPlayerOverlay(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFeatureSettings = "tnum",
                                 ),
-                                color = Color(0xFFFFF8FA),
+                                color = palette.contentPrimary,
                                 modifier = Modifier.padding(top = 3.dp),
                             )
                         }
@@ -1389,8 +1411,9 @@ fun FullscreenVideoPlayerOverlay(
                     Surface(
                         onClick = { seekByDelta(skipStepSeconds * 1000L, showBurst = true) },
                         shape = CircleShape,
-                        color = Color(0x9926141D),
-                        border = BorderStroke(1.dp, Color(0x33FFD6E4)),
+                        color = palette.glassSurface,
+                        border = BorderStroke(1.dp, palette.glassBorder),
+                        shadowElevation = if (palette.isDark) 0.dp else 4.dp,
                         modifier = Modifier
                             .size(58.dp)
                             .purrFocusRing(CircleShape)
@@ -1401,7 +1424,7 @@ fun FullscreenVideoPlayerOverlay(
                             Icon(
                                 imageVector = PurrMoIcons.ForwardIcon,
                                 contentDescription = stringResource(R.string.cd_skip_forward, skipStepSeconds),
-                                tint = Color(0xFFFFEEF4),
+                                tint = palette.contentPrimary,
                                 modifier = Modifier.size(32.dp),
                             )
                             Text(
@@ -1412,7 +1435,7 @@ fun FullscreenVideoPlayerOverlay(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFeatureSettings = "tnum",
                                 ),
-                                color = Color(0xFFFFF8FA),
+                                color = palette.contentPrimary,
                                 modifier = Modifier.padding(top = 3.dp),
                             )
                         }
@@ -1458,8 +1481,9 @@ fun FullscreenVideoPlayerOverlay(
                     AnimatedVisibility(visible = showSpeedStrip) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0xE01C0E16),
-                            border = BorderStroke(1.dp, Color(0x33FFD6E4)),
+                            color = palette.glassSurfaceStrong,
+                            border = BorderStroke(1.dp, palette.glassBorder),
+                            shadowElevation = if (palette.isDark) 0.dp else 6.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("fullscreen_speed_strip"),
@@ -1483,7 +1507,7 @@ fun FullscreenVideoPlayerOverlay(
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
-                                            Color(0x22FFFFFF)
+                                            palette.chipUnselected
                                         },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
@@ -1499,7 +1523,7 @@ fun FullscreenVideoPlayerOverlay(
                                             color = if (selected) {
                                                 MaterialTheme.colorScheme.onPrimary
                                             } else {
-                                                Color(0xFFFFEEF4)
+                                                palette.contentPrimary
                                             },
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                         )
@@ -1520,7 +1544,7 @@ fun FullscreenVideoPlayerOverlay(
                         Text(
                             text = FullscreenPlayerMath.formatTimecode(activePos),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFFEEF4),
+                            color = palette.contentPrimary,
                             maxLines = 1,
                         )
                         Slider(
@@ -1538,9 +1562,13 @@ fun FullscreenVideoPlayerOverlay(
                             },
                             valueRange = 0f..maxSlider,
                             colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primaryContainer,
+                                thumbColor = if (palette.isDark) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color(0x55FFFFFF),
+                                inactiveTrackColor = palette.trackInactive,
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -1549,7 +1577,7 @@ fun FullscreenVideoPlayerOverlay(
                         Text(
                             text = FullscreenPlayerMath.formatTimecode(durationMs),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xCCFFE0EC),
+                            color = palette.contentSecondary,
                             maxLines = 1,
                         )
                     }
@@ -1578,21 +1606,27 @@ fun FullscreenVideoPlayerOverlay(
                                 Icon(
                                     imageVector = if (isMuted) PurrMoIcons.VolumeOff else PurrMoIcons.VolumeUp,
                                     contentDescription = stringResource(R.string.cd_toggle_mute),
-                                    tint = Color(0xFFFFEEF4),
+                                    tint = palette.contentPrimary,
                                 )
                             }
 
                             // Playback Speed Toggle Pill
+                            val speedActive = showSpeedStrip || kotlin.math.abs(playbackSpeed - 1f) > 0.02f
                             Surface(
                                 onClick = {
                                     showSpeedStrip = !showSpeedStrip
                                     bumpInteraction()
                                 },
                                 shape = CircleShape,
-                                color = if (showSpeedStrip || kotlin.math.abs(playbackSpeed - 1f) > 0.02f) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                color = if (speedActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
                                 } else {
-                                    Color(0x5526141D)
+                                    palette.glassSurfaceSubtle
+                                },
+                                border = if (!speedActive && !palette.isDark) {
+                                    BorderStroke(1.dp, palette.glassBorder)
+                                } else {
+                                    null
                                 },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -1603,7 +1637,11 @@ fun FullscreenVideoPlayerOverlay(
                                 Text(
                                     text = FullscreenPlayerMath.formatSpeedLabel(playbackSpeed),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color(0xFFFFEEF4),
+                                    color = if (speedActive) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        palette.contentPrimary
+                                    },
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 )
                             }
@@ -1615,7 +1653,8 @@ fun FullscreenVideoPlayerOverlay(
                                     bumpInteraction()
                                 },
                                 shape = CircleShape,
-                                color = Color(0x5526141D),
+                                color = palette.glassSurfaceSubtle,
+                                border = if (!palette.isDark) BorderStroke(1.dp, palette.glassBorder) else null,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .purrFocusRing(CircleShape)
@@ -1625,7 +1664,7 @@ fun FullscreenVideoPlayerOverlay(
                                 Text(
                                     text = stringResource(R.string.fullscreen_skip_step_badge, skipStepSeconds),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFFFFEEF4),
+                                    color = palette.contentPrimary,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 )
                             }
@@ -1644,7 +1683,8 @@ fun FullscreenVideoPlayerOverlay(
                                     bumpInteraction()
                                 },
                                 shape = CircleShape,
-                                color = Color(0x5526141D),
+                                color = palette.glassSurfaceSubtle,
+                                border = if (!palette.isDark) BorderStroke(1.dp, palette.glassBorder) else null,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .purrFocusRing(CircleShape)
@@ -1659,7 +1699,7 @@ fun FullscreenVideoPlayerOverlay(
                                     Icon(
                                         imageVector = PurrMoIcons.FitScreen,
                                         contentDescription = stringResource(R.string.cd_toggle_fit_fill),
-                                        tint = Color(0xFFFFEEF4),
+                                        tint = palette.contentPrimary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
@@ -1671,7 +1711,7 @@ fun FullscreenVideoPlayerOverlay(
                                             },
                                         ),
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = Color(0xFFFFEEF4),
+                                        color = palette.contentPrimary,
                                     )
                                 }
                             }
@@ -1687,7 +1727,7 @@ fun FullscreenVideoPlayerOverlay(
                             Icon(
                                 imageVector = PurrMoIcons.FullscreenExit,
                                 contentDescription = stringResource(R.string.cd_exit_fullscreen),
-                                tint = Color(0xFFFFEEF4),
+                                tint = palette.contentPrimary,
                             )
                         }
                     }

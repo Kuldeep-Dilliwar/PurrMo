@@ -69,29 +69,28 @@ fun FullscreenSwipeHudPill(
         label = "hud_fill_level",
     )
 
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val palette = rememberFullscreenPlayerPalette()
 
     val glowColor = when {
-        isBrightness -> Color(0xFFFFCA80)
-        percent == 0 -> Color(0xFF9E8A94)
-        else -> primaryContainer
+        isBrightness -> palette.hudBrightnessGlow
+        percent == 0 -> palette.hudVolumeMutedGlow
+        else -> palette.hudVolumeActiveGlow
     }
     val fillBrush = when {
         isBrightness -> Brush.verticalGradient(
-            colors = listOf(Color(0xFFFFE6A8), Color(0xFFFFA870)),
+            colors = listOf(palette.hudBrightnessFillTop, palette.hudBrightnessFillBottom),
         )
         percent == 0 -> Brush.verticalGradient(
-            colors = listOf(Color(0xFF8C7A84), Color(0xFF6B5A64)),
+            colors = listOf(palette.hudVolumeMutedTop, palette.hudVolumeMutedBottom),
         )
         else -> Brush.verticalGradient(
-            colors = listOf(primaryContainer, primaryColor),
+            colors = listOf(palette.hudVolumeActiveFillTop, palette.hudVolumeActiveFillBottom),
         )
     }
     val borderColor = when {
-        isBrightness -> Color(0x66FFE2A8)
-        percent == 0 -> Color(0x40C9B5BF)
-        else -> Color(0x66FFD6E4)
+        isBrightness -> palette.hudBrightnessBorder
+        percent == 0 -> palette.hudVolumeMutedBorder
+        else -> palette.hudVolumeActiveBorder
     }
     val iconVector = when {
         isBrightness && percent >= 67 -> PurrMoIcons.BrightnessHigh
@@ -102,9 +101,9 @@ fun FullscreenSwipeHudPill(
         else -> PurrMoIcons.VolumeUp
     }
     val iconTint = when {
-        isBrightness -> Color(0xFFFFF0C8)
-        percent == 0 -> Color(0xFFD2C0C9)
-        else -> Color(0xFFFFEEF4)
+        isBrightness -> palette.hudBrightnessIcon
+        percent == 0 -> palette.hudVolumeMutedIcon
+        else -> palette.contentPrimary
     }
     val a11yLabel = if (isBrightness) {
         stringResource(R.string.fullscreen_brightness_level, percent)
@@ -112,7 +111,11 @@ fun FullscreenSwipeHudPill(
         stringResource(R.string.fullscreen_volume_level, percent)
     }
     val pillTag = if (isBrightness) "fullscreen_brightness_hud" else "fullscreen_volume_hud"
-    val glowAlpha = (0.14f + 0.24f * animatedFill).coerceIn(0.10f, 0.42f)
+    val glowAlpha = if (palette.isDark) {
+        (0.14f + 0.24f * animatedFill).coerceIn(0.10f, 0.42f)
+    } else {
+        (0.16f + 0.22f * animatedFill).coerceIn(0.12f, 0.38f)
+    }
 
     AnimatedVisibility(
         visible = visible && kind != SwipeControlKind.NONE,
@@ -145,7 +148,7 @@ fun FullscreenSwipeHudPill(
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = Color(0xCC22101A),
+                color = palette.hudBg,
                 border = BorderStroke(1.dp, borderColor),
                 shadowElevation = 10.dp,
                 modifier = Modifier
@@ -173,7 +176,7 @@ fun FullscreenSwipeHudPill(
                             .width(8.dp)
                             .weight(1f)
                             .clip(CircleShape)
-                            .background(Color(0x40FFFFFF)),
+                            .background(palette.hudTrackBg),
                     ) {
                         if (animatedFill > 0.005f) {
                             Box(
@@ -192,7 +195,7 @@ fun FullscreenSwipeHudPill(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = Color(0xFFFFF4F8),
+                        color = palette.hudPercentText,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                     )
