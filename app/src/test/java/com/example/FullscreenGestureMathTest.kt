@@ -49,7 +49,7 @@ class FullscreenGestureMathTest {
         assertFalse(FullscreenGestureMath.isVerticalDragLocked(totalDx = 0f, totalDy = -12f, touchSlopPx = 20f))
 
         assertTrue(FullscreenGestureMath.isHorizontalDragAborted(totalDx = 45f, totalDy = 10f, touchSlopPx = 20f))
-        assertFalse(FullscreenGestureMath.isHorizontalDragAborted(totalDx = 12f, totalDy = 40f, touchSlopPx = 20f))
+        assertFalse(FullscreenGestureMath.isHorizontalDragAborted(totalDx = 45f, totalDy = 40f, touchSlopPx = 20f))
     }
 
     @Test
@@ -80,8 +80,10 @@ class FullscreenGestureMathTest {
         val midWin = FullscreenGestureMath.normalizedToWindowBrightness(0.5f)
         assertEquals(0.5f, FullscreenGestureMath.initialBrightnessNormalized(midWin, 10), 0.01f)
 
-        // Negative window override falls back to Settings.System brightness (0..255)
+        // Negative window override falls back to Settings.System brightness (0..maxSystemBrightness)
         assertEquals(0.5f, FullscreenGestureMath.initialBrightnessNormalized(-1f, 128), 0.02f)
+        assertEquals(0.5f, FullscreenGestureMath.initialBrightnessNormalized(-1f, 2048, maxSystemBrightness = 4095), 0.01f)
+        assertEquals(0.5f, FullscreenGestureMath.initialBrightnessNormalized(-1f, 128, maxSystemBrightness = 0), 0.02f)
         assertEquals(0.5f, FullscreenGestureMath.initialBrightnessNormalized(-1f, null), 0.001f)
     }
 

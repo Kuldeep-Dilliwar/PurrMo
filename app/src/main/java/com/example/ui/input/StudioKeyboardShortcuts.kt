@@ -249,8 +249,16 @@ object StudioShortcutResolver {
         if (key == null) return FullscreenTvKeyAction.PASS_THROUGH
         return when (key) {
             ShortcutKey.ESCAPE, ShortcutKey.F -> FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT
-            ShortcutKey.MEDIA_REWIND -> FullscreenTvKeyAction.SEEK_BACKWARD
-            ShortcutKey.MEDIA_FAST_FORWARD -> FullscreenTvKeyAction.SEEK_FORWARD
+            ShortcutKey.MEDIA_REWIND -> if (!showTrackPicker) {
+                FullscreenTvKeyAction.SEEK_BACKWARD
+            } else {
+                FullscreenTvKeyAction.PASS_THROUGH
+            }
+            ShortcutKey.MEDIA_FAST_FORWARD -> if (!showTrackPicker) {
+                FullscreenTvKeyAction.SEEK_FORWARD
+            } else {
+                FullscreenTvKeyAction.PASS_THROUGH
+            }
             ShortcutKey.SPACE,
             ShortcutKey.K,
             ShortcutKey.MEDIA_PLAY_PAUSE,

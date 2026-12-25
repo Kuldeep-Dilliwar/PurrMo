@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -80,8 +81,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -270,6 +269,7 @@ private fun PurrMoAppShell(
     var showHardwareInfoSheet by rememberSaveable { mutableStateOf(false) }
     var wheelPickerTarget by remember(uiState.sourceVideo?.uri) { mutableStateOf<TrimBoundTarget?>(null) }
     var fullscreenRequest by remember { mutableStateOf<FullscreenPlayerRequest?>(null) }
+    var fullscreenResumePositions by remember { mutableStateOf<Map<Uri, Long>>(emptyMap()) }
     var livePlayheadMs by remember(uiState.sourceVideo?.uri) { mutableLongStateOf(0L) }
     var isTextInputFocused by remember { mutableStateOf(false) }
     var playerCommandSeq by remember { mutableLongStateOf(0L) }
@@ -279,6 +279,26 @@ private fun PurrMoAppShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val activeDetailClip = remember(savedClips, pendingDetailClipId) {
         savedClips.firstOrNull { it.id == pendingDetailClipId }
+    }
+    val activeDetailUri = remember(activeDetailClip?.filePath) {
+        activeDetailClip?.let { Uri.fromFile(File(it.filePath)) }
+    }
+    var lastStudioSourceUri by remember { mutableStateOf<Uri?>(uiState.sourceVideo?.uri) }
+    LaunchedEffect(uiState.sourceVideo?.uri) {
+        val currentUri = uiState.sourceVideo?.uri
+        val previousUri = lastStudioSourceUri
+        if (previousUri != null && previousUri != currentUri) {
+            fullscreenResumePositions = fullscreenResumePositions - previousUri
+        }
+        lastStudioSourceUri = currentUri
+    }
+    var lastDetailClipUri by remember { mutableStateOf<Uri?>(activeDetailUri) }
+    LaunchedEffect(activeDetailUri) {
+        val previousUri = lastDetailClipUri
+        if (previousUri != null && previousUri != activeDetailUri) {
+            fullscreenResumePositions = fullscreenResumePositions - previousUri
+        }
+        lastDetailClipUri = activeDetailUri
     }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -420,6 +440,7 @@ private fun PurrMoAppShell(
                         when {
                             clipPendingDelete != null -> clipPendingDelete = null
                             clipPendingRename != null -> clipPendingRename = null
+                            fullscreenRequest != null -> fullscreenRequest = null
                             activeDetailClip != null -> pendingDetailClipId = null
                             wheelPickerTarget != null -> wheelPickerTarget = null
                             showHardwareInfoSheet -> showHardwareInfoSheet = false
@@ -847,6 +868,10 @@ private fun PurrMoAppShell(
                                 onOpenHardwareInfo = { showHardwareInfoSheet = true },
                                 onOpenFullscreen = { req -> fullscreenRequest = req },
                                 isFullscreenActive = fullscreenRequest != null,
+                                fullscreenResumePositions = fullscreenResumePositions,
+                                onConsumeFullscreenResume = { uri ->
+                                    fullscreenResumePositions = fullscreenResumePositions - uri
+                                },
                                 playerCommand = playerCommand,
                                 onDispatchPlayerCommand = ::dispatchPlayerCommand,
                                 onTextInputFocusChanged = { focused -> isTextInputFocused = focused },
@@ -936,6 +961,7 @@ private fun PurrMoAppShell(
             if (isTelevisionMode) R.string.tv_no_share_app_tip else R.string.device_no_share_app_tip,
         )
         if (activeDetailClip != null && fullscreenRequest == null) {
+            val detailUri = activeDetailUri
             ClipDetailPlayerOverlay(
                 clip = activeDetailClip,
                 onDismiss = { pendingDetailClipId = null },
@@ -953,7 +979,12 @@ private fun PurrMoAppShell(
                 onRenameClick = { clipPendingRename = activeDetailClip },
                 onDeleteClick = { clipPendingDelete = activeDetailClip },
                 onOpenFullscreen = { req -> fullscreenRequest = req },
-                isFullscreenActive = false,
+                initialResumePositionMs = detailUri?.let { fullscreenResumePositions[it] },
+                onResumePositionConsumed = {
+                    if (detailUri != null) {
+                        fullscreenResumePositions = fullscreenResumePositions - detailUri
+                    }
+                },
             )
         }
 
@@ -964,10 +995,13 @@ private fun PurrMoAppShell(
             FullscreenVideoPlayerOverlay(
                 request = activeFullscreenRequest,
                 onExit = { lastPosMs ->
+                    val safePos = lastPosMs.coerceAtLeast(0L)
+                    fullscreenResumePositions =
+                        fullscreenResumePositions + (activeFullscreenRequest.videoUri to safePos)
                     if (activeTab == PurrMoDestination.STUDIO &&
                         activeFullscreenRequest.videoUri == uiState.sourceVideo?.uri
                     ) {
-                        livePlayheadMs = lastPosMs.coerceAtLeast(0L)
+                        livePlayheadMs = safePos
                     }
                     fullscreenRequest = null
                 },

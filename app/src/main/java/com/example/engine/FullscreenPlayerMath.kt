@@ -4,6 +4,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class VideoScaleMode {
     FIT,
@@ -14,6 +15,7 @@ data class SubtitleCueWindow(
     val startUs: Long,
     val endUs: Long,
     val text: String,
+    val maxEndUsSoFar: Long = endUs,
 )
 
 data class FullscreenTrimWindow(
@@ -46,7 +48,7 @@ object FullscreenPlayerMath {
 
     fun formatSpeedLabel(speed: Float): String {
         val clamped = speed.coerceIn(SPEED_OPTIONS.first(), SPEED_OPTIONS.last())
-        val roundedTwo = (clamped * 100f).toInt()
+        val roundedTwo = (clamped * 100f).roundToInt()
         return when {
             roundedTwo % 100 == 0 -> "${roundedTwo / 100}×"
             roundedTwo % 10 == 0 -> String.format(Locale.US, "%.1f×", clamped)
@@ -274,18 +276,24 @@ object FullscreenPlayerMath {
      */
     fun buildSubtitleWindows(rawCues: List<RawSubtitleCue>): List<SubtitleCueWindow> {
         if (rawCues.isEmpty()) return emptyList()
-        return rawCues.mapNotNull { cue ->
+        val sorted = rawCues.mapNotNull { cue ->
             val cleaned = sanitizeSubtitleDisplayText(cue.text)
             if (cleaned.isEmpty()) return@mapNotNull null
             val startUs = cue.startTimeUs.coerceAtLeast(0L)
             val endUs = max(startUs + 250_000L, cue.endTimeUs ?: (startUs + 3_000_000L))
             SubtitleCueWindow(startUs = startUs, endUs = endUs, text = cleaned)
         }.sortedBy { it.startUs }
+        var runningMaxEndUs = 0L
+        return sorted.map { cue ->
+            runningMaxEndUs = max(runningMaxEndUs, cue.endUs)
+            cue.copy(maxEndUsSoFar = runningMaxEndUs)
+        }
     }
 
     /**
      * Fast `O(log n)` lookup returning the active subtitle line(s) at [positionUs].
-     * Combines overlapping simultaneous cues cleanly onto separate lines.
+     * Uses prefix `maxEndUsSoFar` so long-running overlapping cues are never dropped behind
+     * bursts of short dialogue lines.
      */
     fun findActiveSubtitleText(cues: List<SubtitleCueWindow>, positionUs: Long): String? {
         if (cues.isEmpty() || positionUs < 0L) return null
@@ -304,15 +312,17 @@ object FullscreenPlayerMath {
         }
         if (candidate < 0) return null
 
-        // Walk back a small window to capture overlapping cues (e.g. dual speakers)
-        val scanStart = max(0, candidate - 6)
-        val activeLines = mutableListOf<String>()
-        for (i in scanStart..min(cues.lastIndex, candidate)) {
+        val activeReversed = mutableListOf<String>()
+        var i = candidate
+        while (i >= 0 && cues[i].maxEndUsSoFar >= positionUs) {
             val cue = cues[i]
             if (positionUs in cue.startUs..cue.endUs) {
-                activeLines.add(cue.text)
+                activeReversed.add(cue.text)
             }
+            i--
         }
-        return activeLines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+        if (activeReversed.isEmpty()) return null
+        activeReversed.reverse()
+        return activeReversed.joinToString("\n")
     }
 }

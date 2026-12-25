@@ -113,11 +113,13 @@ object FullscreenGestureMath {
 
     /**
      * Maps a raw Android window brightness (`0f..1f` or negative system-default sentinel)
-     * together with optional system brightness (`0..255`) into a normalized `[0f..1f]` HUD value.
+     * together with optional system brightness (`0..maxSystemBrightness`) into a normalized
+     * `[0f..1f]` HUD value.
      */
     fun initialBrightnessNormalized(
         windowBrightness: Float,
         systemBrightness255: Int?,
+        maxSystemBrightness: Int = 255,
     ): Float {
         if (windowBrightness.isFinite() && windowBrightness >= 0f) {
             val clamped = windowBrightness.coerceIn(MIN_WINDOW_BRIGHTNESS, MAX_WINDOW_BRIGHTNESS)
@@ -125,7 +127,9 @@ object FullscreenGestureMath {
                 .coerceIn(0f, 1f)
         }
         if (systemBrightness255 != null) {
-            return (systemBrightness255.coerceIn(0, 255) / 255f).coerceIn(0f, 1f)
+            val safeMax = if (maxSystemBrightness > 0) maxSystemBrightness else 255
+            return (systemBrightness255.coerceIn(0, safeMax).toFloat() / safeMax.toFloat())
+                .coerceIn(0f, 1f)
         }
         return 0.5f
     }

@@ -44,12 +44,12 @@ KEY FEATURES
 • Privacy-First Offline Architecture: Uses Android's zero-permission Photo Picker (with smart TV document-picker fallback) for video selection and requests no internet permission, analytics, or tracking SDKs. Everything renders locally on your device.
 ```
 
-### Release Notes / What's New (`1.0.6` — 368 / 500 chars)
+### Release Notes / What's New (`1.0.6` — 369 / 500 chars)
 ```text
 PurrMo 1.0.6 — Zero-Bloat Fullscreen Video Player:
 • New fullscreen player directly in Studio and My PurrMo Clips (watch results instantly without saving first!)
 • Auto-hiding scrub bar, double-tap ±5s/±10s seek, pinch-to-zoom (1×–4×) & Fit/Fill toggle
-• Playback speed (0.25×–2×), audio & subtitle track picker, landscape lock & TV/keyboard shortcuts
+• Vertical brightness/volume swipes, speed (0.25×–2×), audio & subtitle picker, rotate toggle & TV/keyboard shortcuts
 ```
 
 ### Previous Release Notes (`1.0.5`)

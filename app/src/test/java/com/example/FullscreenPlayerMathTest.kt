@@ -19,6 +19,8 @@ class FullscreenPlayerMathTest {
         assertEquals("1.25×", FullscreenPlayerMath.formatSpeedLabel(1.25f))
         assertEquals("1.5×", FullscreenPlayerMath.formatSpeedLabel(1.5f))
         assertEquals("2×", FullscreenPlayerMath.formatSpeedLabel(2.0f))
+        assertEquals("0.3×", FullscreenPlayerMath.formatSpeedLabel(0.3f))
+        assertEquals("1.15×", FullscreenPlayerMath.formatSpeedLabel(1.15f))
 
         assertEquals(1.25f, FullscreenPlayerMath.stepSpeed(1.0f, 1), 0.001f)
         assertEquals(0.75f, FullscreenPlayerMath.stepSpeed(1.0f, -1), 0.001f)
@@ -125,6 +127,23 @@ class FullscreenPlayerMathTest {
         assertEquals("Hello\nworld!", FullscreenPlayerMath.findActiveSubtitleText(windows, 1_500_000L))
         assertEquals("Hello\nworld!\nMeow!", FullscreenPlayerMath.findActiveSubtitleText(windows, 3_000_000L))
         assertEquals("Purr-fect.", FullscreenPlayerMath.findActiveSubtitleText(windows, 9_000_000L))
+    }
+
+    @Test
+    fun subtitleLookup_retainsLongRunningCueBehindManyShortCues() {
+        val rawCues = buildList {
+            add(RawSubtitleCue(startTimeUs = 0L, endTimeUs = 30_000_000L, text = "SIGN"))
+            for (i in 0 until 12) {
+                val startUs = (i + 1) * 1_500_000L
+                add(RawSubtitleCue(startTimeUs = startUs, endTimeUs = startUs + 1_200_000L, text = "Line $i"))
+            }
+        }
+        val windows = FullscreenPlayerMath.buildSubtitleWindows(rawCues)
+        // At 18.5s, "Line 11" starts at 18.0s and ends at 19.2s, while "SIGN" started 12 cues earlier
+        assertEquals(
+            "SIGN\nLine 11",
+            FullscreenPlayerMath.findActiveSubtitleText(windows, 18_500_000L),
+        )
     }
 
     @Test

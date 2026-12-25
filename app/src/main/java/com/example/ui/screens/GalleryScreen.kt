@@ -509,7 +509,8 @@ fun ClipDetailPlayerOverlay(
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onOpenFullscreen: (FullscreenPlayerRequest) -> Unit,
-    isFullscreenActive: Boolean,
+    initialResumePositionMs: Long? = null,
+    onResumePositionConsumed: () -> Unit = {},
 ) {
     val isTelevisionMode = LocalIsTelevisionMode.current
     var commandSeq by remember { mutableLongStateOf(0L) }
@@ -850,7 +851,9 @@ fun ClipDetailPlayerOverlay(
                                     badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
                                     resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
                                     playbackSpeed = 1.0f,
-                                    suspendHardwareDecoder = isFullscreenActive,
+                                    suspendHardwareDecoder = false,
+                                    resumePositionMs = initialResumePositionMs,
+                                    onResumePositionConsumed = onResumePositionConsumed,
                                     onEnterFullscreen = { posMs ->
                                         onOpenFullscreen(
                                             FullscreenPlayerRequest(
@@ -899,7 +902,9 @@ fun ClipDetailPlayerOverlay(
                                 badgeLabel = "PurrMo ${SpeedPreset.badgeLabelForClip(clip.speedFactor, clip.fps)}",
                                 resolutionLabel = "${clip.width}×${clip.height} · ${clip.fps}fps",
                                 playbackSpeed = 1.0f,
-                                suspendHardwareDecoder = isFullscreenActive,
+                                suspendHardwareDecoder = false,
+                                resumePositionMs = initialResumePositionMs,
+                                onResumePositionConsumed = onResumePositionConsumed,
                                 onEnterFullscreen = { posMs ->
                                     onOpenFullscreen(
                                         FullscreenPlayerRequest(

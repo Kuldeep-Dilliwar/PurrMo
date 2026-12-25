@@ -94,6 +94,8 @@ fun VideoPlayerStage(
     suspendedBadgeText: String? = null,
     onRequestResumeFromSuspended: (() -> Unit)? = null,
     onAbsolutePositionChanged: ((Long) -> Unit)? = null,
+    resumePositionMs: Long? = null,
+    onResumePositionConsumed: (() -> Unit)? = null,
     onEnterFullscreen: ((Long) -> Unit)? = null,
     externalCommand: VideoStageCommandEvent? = null,
     minStageHeight: Dp = 180.dp,
@@ -116,6 +118,8 @@ fun VideoPlayerStage(
     val currentSpeed by rememberUpdatedState(playbackSpeed)
     val currentMute by rememberUpdatedState(muteAudio)
     val latestOnAbsolutePos by rememberUpdatedState(onAbsolutePositionChanged)
+    val currentResumePositionMs by rememberUpdatedState(resumePositionMs)
+    val latestOnResumeConsumed by rememberUpdatedState(onResumePositionConsumed)
 
     val playerHolder = remember { MediaPlayerHolder() }
     val seekGate = remember(videoUri) { TrimPlaybackController.SeekGate() }
@@ -345,10 +349,11 @@ fun VideoPlayerStage(
                 val startTarget = currentTrimStart.coerceAtLeast(0L)
                 updateLoopingFlag(preparedPlayer, dur, startTarget, currentTrimEnd)
                 applyVolumeOnly(preparedPlayer)
-                absolutePosMs = startTarget
-                latestOnAbsolutePos?.invoke(startTarget)
                 val scrubPreviewSnapshot = currentScrubPreviewMs
+                val resumeSnapshot = currentResumePositionMs
                 if (scrubPreviewSnapshot != null) {
+                    absolutePosMs = startTarget
+                    latestOnAbsolutePos?.invoke(startTarget)
                     val scrubTarget = scrubPreviewSnapshot.coerceAtLeast(0L)
                     seekGate.requestSeek(
                         targetMs = scrubTarget,
@@ -357,7 +362,27 @@ fun VideoPlayerStage(
                         forceImmediate = true,
                     )
                     seekSafely(preparedPlayer, scrubTarget)
+                } else if (resumeSnapshot != null) {
+                    val rawEnd = if (currentTrimEnd == Long.MAX_VALUE) dur else currentTrimEnd
+                    val effectiveEnd = if (rawEnd > startTarget) rawEnd else dur.coerceAtLeast(startTarget)
+                    val resumeTarget = resumeSnapshot.coerceIn(startTarget, effectiveEnd)
+                    absolutePosMs = resumeTarget
+                    latestOnAbsolutePos?.invoke(resumeTarget)
+                    latestOnResumeConsumed?.invoke()
+                    if (resumeTarget > 0L) {
+                        seekGate.requestSeek(
+                            targetMs = resumeTarget,
+                            nowMs = SystemClock.elapsedRealtime(),
+                            resumeOnComplete = true,
+                            forceImmediate = true,
+                        )
+                        seekSafely(preparedPlayer, resumeTarget)
+                    } else {
+                        startPlaybackIfReady(preparedPlayer)
+                    }
                 } else if (startTarget > 0L) {
+                    absolutePosMs = startTarget
+                    latestOnAbsolutePos?.invoke(startTarget)
                     seekGate.requestSeek(
                         targetMs = startTarget,
                         nowMs = SystemClock.elapsedRealtime(),
@@ -366,6 +391,8 @@ fun VideoPlayerStage(
                     )
                     seekSafely(preparedPlayer, startTarget)
                 } else {
+                    absolutePosMs = startTarget
+                    latestOnAbsolutePos?.invoke(startTarget)
                     startPlaybackIfReady(preparedPlayer)
                 }
             }

@@ -1,11 +1,12 @@
 package com.example.ui.components
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.res.Resources
 import android.database.ContentObserver
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -124,7 +125,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Launch payload handed from Studio or My PurrMo Clips into the zero-bloat Fullscreen Video Player.
@@ -139,13 +139,34 @@ data class FullscreenPlayerRequest(
     val initialMute: Boolean = false,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = Long.MAX_VALUE,
-    val posterBitmap: Bitmap? = null,
 )
 
 private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findHostActivity()
     else -> null
+}
+
+@SuppressLint("DiscouragedApi")
+private fun readMaxSystemBrightness(): Int {
+    val resId = Resources.getSystem().getIdentifier(
+        "config_screenBrightnessSettingMaximum",
+        "integer",
+        "android",
+    )
+    if (resId == 0) return 255
+    return runCatching { Resources.getSystem().getInteger(resId) }
+        .getOrDefault(255)
+        .let { if (it > 0) it else 255 }
+}
+
+@SuppressLint("SourceLockedOrientationActivity")
+private fun toggleFullscreenOrientation(activity: Activity?, isCurrentlyLandscape: Boolean) {
+    activity?.requestedOrientation = if (isCurrentlyLandscape) {
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    } else {
+        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
 }
 
 /**
@@ -223,6 +244,7 @@ fun FullscreenVideoPlayerOverlay(
     var isSwipeDragging by remember { mutableStateOf(false) }
     var swipeHudVisible by remember { mutableStateOf(false) }
     var swipeHudTick by remember { mutableLongStateOf(0L) }
+    val maxSystemBrightness = remember { readMaxSystemBrightness() }
     var brightnessNormalized by remember {
         val currentWinBrightness = hostActivity?.window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -233,6 +255,7 @@ fun FullscreenVideoPlayerOverlay(
             FullscreenGestureMath.initialBrightnessNormalized(
                 windowBrightness = currentWinBrightness,
                 systemBrightness255 = sysBrightness,
+                maxSystemBrightness = maxSystemBrightness,
             ),
         )
     }
@@ -250,6 +273,7 @@ fun FullscreenVideoPlayerOverlay(
     var selectedSubtitleId by remember(request.videoUri) { mutableStateOf<String?>(null) }
     var loadedSubtitleWindows by remember(request.videoUri) { mutableStateOf<List<SubtitleCueWindow>>(emptyList()) }
     var isLoadingSubtitles by remember { mutableStateOf(false) }
+    var closePickerWhenSubtitlesLoaded by remember(request.videoUri) { mutableStateOf(false) }
     var nativeTimedText by remember(request.videoUri) { mutableStateOf<String?>(null) }
 
     val currentPosState by rememberUpdatedState(positionMs)
@@ -274,6 +298,7 @@ fun FullscreenVideoPlayerOverlay(
         return FullscreenGestureMath.initialBrightnessNormalized(
             windowBrightness = winBrightness,
             systemBrightness255 = sysBrightness,
+            maxSystemBrightness = maxSystemBrightness,
         )
     }
 
@@ -487,7 +512,16 @@ fun FullscreenVideoPlayerOverlay(
 
         audioTrackOptions = audioOpts
         if (selectedAudioTrackIndex == null && audioOpts.isNotEmpty()) {
-            selectedAudioTrackIndex = audioOpts.first().mediaPlayerTrackIndex
+            val nativeSelected = runCatching {
+                mp.getSelectedTrack(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)
+            }.getOrDefault(-1)
+            selectedAudioTrackIndex = if (nativeSelected >= 0 &&
+                audioOpts.any { it.mediaPlayerTrackIndex == nativeSelected }
+            ) {
+                nativeSelected
+            } else {
+                audioOpts.first().mediaPlayerTrackIndex
+            }
         }
         subtitleTrackOptions = subOpts
     }
@@ -548,8 +582,9 @@ fun FullscreenVideoPlayerOverlay(
     // Keep volume level synced when the user presses physical volume keys
     DisposableEffect(context, audioManager) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                if (!currentIsSwipeDragging) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                val isMusicVolume = uri == null || uri.lastPathSegment?.startsWith("volume_music") == true
+                if (isMusicVolume && !currentIsSwipeDragging) {
                     volumeNormalized = readCurrentVolumeNormalized()
                 }
             }
@@ -612,15 +647,18 @@ fun FullscreenVideoPlayerOverlay(
         }
     }
 
-    // Request TV remote focus cleanly on open
+    // Request focus cleanly on open (Play/Pause on TV, root key anchor on non-TV)
     LaunchedEffect(isTelevisionMode) {
-        if (isTelevisionMode) {
-            repeat(5) {
-                if (runCatching { playPauseFocusRequester.requestFocus() }.isSuccess) {
-                    return@LaunchedEffect
-                }
-                delay(20L)
+        val targetRequester = if (isTelevisionMode) {
+            playPauseFocusRequester
+        } else {
+            rootHiddenFocusRequester
+        }
+        repeat(5) {
+            if (runCatching { targetRequester.requestFocus() }.isSuccess) {
+                return@LaunchedEffect
             }
+            delay(20L)
         }
     }
 
@@ -821,7 +859,10 @@ fun FullscreenVideoPlayerOverlay(
 
     BackHandler {
         when {
-            showTrackPicker -> showTrackPicker = false
+            showTrackPicker -> {
+                closePickerWhenSubtitlesLoaded = false
+                showTrackPicker = false
+            }
             showSpeedStrip -> showSpeedStrip = false
             else -> exitFullscreen()
         }
@@ -895,7 +936,10 @@ fun FullscreenVideoPlayerOverlay(
                 ) {
                     FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT -> {
                         when {
-                            showTrackPicker -> showTrackPicker = false
+                            showTrackPicker -> {
+                                closePickerWhenSubtitlesLoaded = false
+                                showTrackPicker = false
+                            }
                             showSpeedStrip -> showSpeedStrip = false
                             else -> exitFullscreen()
                         }
@@ -936,6 +980,22 @@ fun FullscreenVideoPlayerOverlay(
         )
         val baseWDp = with(density) { baseW.toDp() }
         val baseHDp = with(density) { baseH.toDp() }
+
+        LaunchedEffect(containerWPx, containerHPx, baseW, baseH) {
+            if (zoomScale > 1.01f) {
+                val (clampedX, clampedY) = FullscreenPlayerMath.clampPanOffset(
+                    panX = panX,
+                    panY = panY,
+                    containerWidth = containerWPx,
+                    containerHeight = containerHPx,
+                    baseWidth = baseW,
+                    baseHeight = baseH,
+                    zoomScale = zoomScale,
+                )
+                panX = clampedX
+                panY = clampedY
+            }
+        }
 
         val edgeDeadZonePx = with(density) { 24.dp.toPx() }
         val touchSlopPx = viewConfiguration.touchSlop
@@ -1122,7 +1182,11 @@ fun FullscreenVideoPlayerOverlay(
                         }
                     }
                 },
+                update = { textureView ->
+                    textureView.keepScreenOn = isPlaying
+                },
                 onRelease = { viewRef ->
+                    viewRef.keepScreenOn = false
                     viewRef.surfaceTextureListener = null
                     playerHolder.releaseSurface()
                 },
@@ -1405,11 +1469,7 @@ fun FullscreenVideoPlayerOverlay(
                     val isCurrentlyLandscape = containerWPx > containerHPx
                     IconButton(
                         onClick = {
-                            hostActivity?.requestedOrientation = if (isCurrentlyLandscape) {
-                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            }
+                            toggleFullscreenOrientation(hostActivity, isCurrentlyLandscape)
                             bumpInteraction()
                         },
                         modifier = Modifier
@@ -1692,7 +1752,9 @@ fun FullscreenVideoPlayerOverlay(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .horizontalScroll(rememberScrollState()),
                         ) {
                             IconButton(
                                 onClick = {
@@ -1852,6 +1914,7 @@ fun FullscreenVideoPlayerOverlay(
                             runCatching { mp.selectTrack(track.mediaPlayerTrackIndex) }
                         }
                     }
+                    closePickerWhenSubtitlesLoaded = false
                     showTrackPicker = false
                     bumpInteraction()
                 },
@@ -1860,11 +1923,17 @@ fun FullscreenVideoPlayerOverlay(
                     if (track == null) {
                         selectedSubtitleId = null
                         loadedSubtitleWindows = emptyList()
+                        closePickerWhenSubtitlesLoaded = false
                         showTrackPicker = false
                         bumpInteraction()
                     } else if (track.isContainerParsed) {
-                        selectedSubtitleId = track.id
-                        showTrackPicker = false
+                        if (track.id == selectedSubtitleId) {
+                            closePickerWhenSubtitlesLoaded = false
+                            showTrackPicker = false
+                        } else {
+                            selectedSubtitleId = track.id
+                            closePickerWhenSubtitlesLoaded = true
+                        }
                         bumpInteraction()
                     } else {
                         selectedSubtitleId = track.id
@@ -1874,11 +1943,15 @@ fun FullscreenVideoPlayerOverlay(
                                 runCatching { mp.selectTrack(track.mediaPlayerTrackIndex) }
                             }
                         }
+                        closePickerWhenSubtitlesLoaded = false
                         showTrackPicker = false
                         bumpInteraction()
                     }
                 },
-                onDismiss = { showTrackPicker = false },
+                onDismiss = {
+                    closePickerWhenSubtitlesLoaded = false
+                    showTrackPicker = false
+                },
             )
         }
     }
@@ -1915,6 +1988,11 @@ fun FullscreenVideoPlayerOverlay(
         }
         if (selectedSubtitleId == id) {
             loadedSubtitleWindows = windows
+            if (closePickerWhenSubtitlesLoaded) {
+                showTrackPicker = false
+                closePickerWhenSubtitlesLoaded = false
+                bumpInteraction()
+            }
         }
         isLoadingSubtitles = false
     }

@@ -157,6 +157,8 @@ fun StudioScreen(
     onOpenHardwareInfo: () -> Unit = {},
     onOpenFullscreen: (FullscreenPlayerRequest) -> Unit = {},
     isFullscreenActive: Boolean = false,
+    fullscreenResumePositions: Map<Uri, Long> = emptyMap(),
+    onConsumeFullscreenResume: (Uri) -> Unit = {},
     playerCommand: VideoStageCommandEvent? = null,
     onDispatchPlayerCommand: (VideoStageCommand) -> Unit = {},
     onTextInputFocusChanged: (Boolean) -> Unit = {},
@@ -346,6 +348,8 @@ fun StudioScreen(
                 onTextInputFocusChanged = onTextInputFocusChanged,
                 onOpenFullscreen = onOpenFullscreen,
                 isFullscreenActive = isFullscreenActive,
+                fullscreenResumePositions = fullscreenResumePositions,
+                onConsumeFullscreenResume = onConsumeFullscreenResume,
             )
         }
     }
@@ -786,6 +790,8 @@ private fun StudioEditorContent(
     onTextInputFocusChanged: (Boolean) -> Unit,
     onOpenFullscreen: (FullscreenPlayerRequest) -> Unit,
     isFullscreenActive: Boolean,
+    fullscreenResumePositions: Map<Uri, Long>,
+    onConsumeFullscreenResume: (Uri) -> Unit,
 ) {
     val video = uiState.sourceVideo ?: return
     val completedState = uiState.renderState as? RenderState.Completed
@@ -919,8 +925,9 @@ private fun StudioEditorContent(
             } else {
                 "PurrMo ${donePreset.label} · ${completedClip.fps}fps"
             }
+            val resultUri = Uri.fromFile(File(completedClip.filePath))
             VideoPlayerStage(
-                videoUri = Uri.fromFile(File(completedClip.filePath)),
+                videoUri = resultUri,
                 badgeLabel = resultStageBadge,
                 resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
                 playbackSpeed = 1.0f,
@@ -929,17 +936,18 @@ private fun StudioEditorContent(
                 posterBitmap = video.filmstripThumbnails.firstOrNull(),
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
+                resumePositionMs = fullscreenResumePositions[resultUri],
+                onResumePositionConsumed = { onConsumeFullscreenResume(resultUri) },
                 onEnterFullscreen = { posMs ->
                     onOpenFullscreen(
                         FullscreenPlayerRequest(
-                            videoUri = Uri.fromFile(File(completedClip.filePath)),
+                            videoUri = resultUri,
                             title = completedClip.title,
                             badgeLabel = resultStageBadge,
                             resolutionLabel = "${completedClip.width}×${completedClip.height} · ${completedClip.fps}fps",
                             initialPositionMs = posMs,
                             initialPlaybackSpeed = 1.0f,
                             initialMute = false,
-                            posterBitmap = video.filmstripThumbnails.firstOrNull(),
                         ),
                     )
                 },
@@ -968,6 +976,8 @@ private fun StudioEditorContent(
                 suspendedBadgeText = suspendedPreviewBadge,
                 onRequestResumeFromSuspended = onResumeSuspendedPreview,
                 onAbsolutePositionChanged = onPlayheadChanged,
+                resumePositionMs = fullscreenResumePositions[video.uri],
+                onResumePositionConsumed = { onConsumeFullscreenResume(video.uri) },
                 onEnterFullscreen = { posMs ->
                     onOpenFullscreen(
                         FullscreenPlayerRequest(
@@ -980,7 +990,6 @@ private fun StudioEditorContent(
                             initialMute = uiState.muteAudio,
                             trimStartMs = uiState.trimStartMs,
                             trimEndMs = uiState.trimEndMs,
-                            posterBitmap = video.filmstripThumbnails.firstOrNull(),
                         ),
                     )
                 },

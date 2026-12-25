@@ -418,19 +418,20 @@ object SlowMoVideoProcessor {
                             val inIndex = activeDecoder.dequeueInputBuffer(10_000L)
                             if (inIndex >= 0) {
                                 val inBuffer = activeDecoder.getInputBuffer(inIndex)
-                                if (inBuffer != null) {
-                                    val sampleSize = extractor.readSampleData(inBuffer, 0)
-                                    val sampleTimeUs = extractor.sampleTime
-                                    if (sampleSize < 0 || sampleTimeUs > endUs + 500_000L) {
-                                        activeDecoder.queueInputBuffer(
-                                            inIndex, 0, 0, 0L,
-                                            MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                                        )
-                                        inputDone = true
-                                    } else {
-                                        activeDecoder.queueInputBuffer(inIndex, 0, sampleSize, sampleTimeUs, 0)
-                                        extractor.advance()
-                                    }
+                                    ?: throw IllegalStateException(
+                                        "Decoder returned null input buffer for index $inIndex",
+                                    )
+                                val sampleSize = extractor.readSampleData(inBuffer, 0)
+                                val sampleTimeUs = extractor.sampleTime
+                                if (sampleSize < 0 || sampleTimeUs > endUs + 500_000L) {
+                                    activeDecoder.queueInputBuffer(
+                                        inIndex, 0, 0, 0L,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                    )
+                                    inputDone = true
+                                } else {
+                                    activeDecoder.queueInputBuffer(inIndex, 0, sampleSize, sampleTimeUs, 0)
+                                    extractor.advance()
                                 }
                             }
                         }
@@ -1577,17 +1578,15 @@ object SlowMoAudioMuxer {
                 if (!decInputDone) {
                     val inIdx = audioDecoder.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
-                        val buf = audioDecoder.getInputBuffer(inIdx)
-                        if (buf != null) {
-                            val size = audioExtractor.readSampleData(buf, 0)
-                            val pts = audioExtractor.sampleTime
-                            if (size < 0 || pts > videoEndPtsUs + 50_000L) {
-                                audioDecoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                decInputDone = true
-                            } else {
-                                audioDecoder.queueInputBuffer(inIdx, 0, size, pts, 0)
-                                audioExtractor.advance()
-                            }
+                        val buf = audioDecoder.getInputBuffer(inIdx) ?: return false
+                        val size = audioExtractor.readSampleData(buf, 0)
+                        val pts = audioExtractor.sampleTime
+                        if (size < 0 || pts > videoEndPtsUs + 50_000L) {
+                            audioDecoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            decInputDone = true
+                        } else {
+                            audioDecoder.queueInputBuffer(inIdx, 0, size, pts, 0)
+                            audioExtractor.advance()
                         }
                     }
                 }
@@ -1710,20 +1709,18 @@ object SlowMoAudioMuxer {
                 if (!encInputDone) {
                     val inIdx = audioEncoder.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
-                        val buf = audioEncoder.getInputBuffer(inIdx)
-                        if (buf != null) {
-                            buf.clear()
-                            val remaining = stretchedBytes.size - srcBytePos
-                            if (remaining <= 0) {
-                                audioEncoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                encInputDone = true
-                            } else {
-                                val toCopy = min(remaining, buf.capacity())
-                                val ptsUs = ((srcBytePos / (2L * channelCount)) * 1_000_000L) / sampleRate.toLong()
-                                buf.put(stretchedBytes, srcBytePos, toCopy)
-                                audioEncoder.queueInputBuffer(inIdx, 0, toCopy, ptsUs, 0)
-                                srcBytePos += toCopy
-                            }
+                        val buf = audioEncoder.getInputBuffer(inIdx) ?: return false
+                        buf.clear()
+                        val remaining = stretchedBytes.size - srcBytePos
+                        if (remaining <= 0) {
+                            audioEncoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            encInputDone = true
+                        } else {
+                            val toCopy = min(remaining, buf.capacity())
+                            val ptsUs = ((srcBytePos / (2L * channelCount)) * 1_000_000L) / sampleRate.toLong()
+                            buf.put(stretchedBytes, srcBytePos, toCopy)
+                            audioEncoder.queueInputBuffer(inIdx, 0, toCopy, ptsUs, 0)
+                            srcBytePos += toCopy
                         }
                     }
                 }

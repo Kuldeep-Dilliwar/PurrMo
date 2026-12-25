@@ -30,12 +30,14 @@ import com.example.ui.viewmodel.RenderState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -241,6 +243,7 @@ object RenderServiceController {
         val appContext = context.applicationContext
         val outcome: CancelCurrentOutcome
         val shouldClearImmediately: Boolean
+        val cancelledJobId: Long
         synchronized(lock) {
             val active = activeJobInternal
             val pendingCount = pendingQueueInternal.size
@@ -248,8 +251,13 @@ object RenderServiceController {
                 hasActiveJob = active != null,
                 pendingCount = pendingCount,
             )
+            cancelledJobId = active?.jobId ?: -1L
             if (active != null) {
-                cancelCoordinator.cancelJob(active.jobId)
+                if (pendingCount == 0) {
+                    cancelCoordinator.cancelAll(active.jobId)
+                } else {
+                    cancelCoordinator.cancelJob(active.jobId)
+                }
             }
             shouldClearImmediately = pendingCount == 0 &&
                 (active != null || !isServiceActive.get() && !isDrainLoopRunning.get())
@@ -265,26 +273,28 @@ object RenderServiceController {
             PurrMoNotifications.cancelProgressNotification(appContext)
         }
 
-        if (isServiceActive.get()) {
+        if (isServiceActive.get() && cancelledJobId > 0L) {
             val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
                 action = SlowMoRenderService.ACTION_CANCEL_CURRENT
+                putExtra(SlowMoRenderService.EXTRA_CANCEL_JOB_ID, cancelledJobId)
             }
             runCatching { appContext.startService(intent) }
         }
         return outcome
     }
 
-    internal fun markCurrentJobCancelled() {
+    internal fun markCurrentJobCancelled(targetJobId: Long = -1L) {
         synchronized(lock) {
-            val active = activeJobInternal
-            if (active != null) {
+            val active = activeJobInternal ?: return
+            if (targetJobId > 0L && active.jobId != targetJobId) return
+            if (pendingQueueInternal.isEmpty()) {
+                cancelCoordinator.cancelAll(active.jobId)
+                activeJobInternal = null
+                activeProgressInternal = null
+                publishQueueSnapshotLocked()
+                _renderState.value = RenderState.Idle
+            } else {
                 cancelCoordinator.cancelJob(active.jobId)
-                if (pendingQueueInternal.isEmpty()) {
-                    activeJobInternal = null
-                    activeProgressInternal = null
-                    publishQueueSnapshotLocked()
-                    _renderState.value = RenderState.Idle
-                }
             }
         }
     }
@@ -470,6 +480,31 @@ object RenderServiceController {
         activeJobInternal != null
     }
 
+    internal fun hasUncancelledPendingJobs(): Boolean = synchronized(lock) {
+        pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+    }
+
+    internal fun markDrainLoopStoppedAndCheckPending(): Boolean = synchronized(lock) {
+        isDrainLoopRunning.set(false)
+        pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+    }
+
+    internal fun tryMarkServiceIdle(): Boolean = synchronized(lock) {
+        if (pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }) {
+            false
+        } else {
+            isServiceActive.set(false)
+            true
+        }
+    }
+
+    internal fun markServiceDestroyedCheckRestart(): Boolean = synchronized(lock) {
+        isServiceActive.set(false)
+        if (hasActiveFallbackDrain()) return@synchronized false
+        isDrainLoopRunning.set(false)
+        pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+    }
+
     internal fun hasActiveFallbackDrain(): Boolean = fallbackDrainJob?.isActive == true
 
     internal fun runInProcessQueueFallback(appContext: Context) {
@@ -477,6 +512,7 @@ object RenderServiceController {
         fallbackDrainJob?.cancel()
         fallbackDrainJob = fallbackScope.launch {
             var wakeLock: PowerManager.WakeLock? = null
+            var shouldRestart = false
             try {
                 while (true) {
                     val job = pollNextJob() ?: break
@@ -497,7 +533,10 @@ object RenderServiceController {
                 }
             } finally {
                 releaseSafeWakeLock(wakeLock)
-                isDrainLoopRunning.set(false)
+                shouldRestart = markDrainLoopStoppedAndCheckPending()
+            }
+            if (shouldRestart) {
+                launchForegroundOrFallback(appContext)
             }
         }
     }
@@ -582,10 +621,14 @@ object RenderServiceController {
             val insertedId = repository.insertClip(entity)
             val savedEntity = entity.copy(id = insertedId)
 
-            val (remainingInQueue, _) = recordJobCompleted(job, savedEntity)
             if (!cancelCoordinator.shouldCommitJobOutput(job.jobId, job.batchGeneration, jobCancelToken)) {
-                return
+                withContext(NonCancellable) {
+                    runCatching { repository.deleteClip(savedEntity) }
+                }
+                throw RenderCancelledException()
             }
+
+            val (remainingInQueue, _) = recordJobCompleted(job, savedEntity)
             if (remainingInQueue == 0 && !hasActiveJob()) {
                 updateState(
                     RenderState.Completed(
@@ -632,7 +675,7 @@ object RenderServiceController {
         }
     }
 
-    private fun launchForegroundOrFallback(appContext: Context) {
+    internal fun launchForegroundOrFallback(appContext: Context) {
         val intent = Intent(appContext, SlowMoRenderService::class.java).apply {
             action = SlowMoRenderService.ACTION_START_QUEUE
         }
@@ -703,7 +746,8 @@ class SlowMoRenderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL_CURRENT -> {
-                RenderServiceController.markCurrentJobCancelled()
+                val targetJobId = intent.getLongExtra(EXTRA_CANCEL_JOB_ID, -1L)
+                RenderServiceController.markCurrentJobCancelled(targetJobId)
                 if (!RenderServiceController.hasQueuedOrActive()) {
                     notifUpdateJob?.cancel()
                     finishServiceCleanly()
@@ -821,8 +865,12 @@ class SlowMoRenderService : Service() {
                     RenderServiceController.updateState(RenderState.Idle)
                 }
             } finally {
-                RenderServiceController.isDrainLoopRunning.set(false)
-                finishServiceCleanly()
+                val shouldRestart = RenderServiceController.markDrainLoopStoppedAndCheckPending()
+                if (shouldRestart) {
+                    RenderServiceController.launchForegroundOrFallback(applicationContext)
+                } else {
+                    finishServiceCleanly()
+                }
             }
         }
     }
@@ -928,7 +976,10 @@ class SlowMoRenderService : Service() {
     }
 
     private fun finishServiceCleanly() {
-        RenderServiceController.isServiceActive.set(false)
+        if (!RenderServiceController.tryMarkServiceIdle()) {
+            RenderServiceController.launchForegroundOrFallback(applicationContext)
+            return
+        }
         RenderServiceController.releaseSafeWakeLock(wakeLock)
         wakeLock = null
         notifUpdateJob?.cancel()
@@ -964,22 +1015,27 @@ class SlowMoRenderService : Service() {
     }
 
     override fun onDestroy() {
-        RenderServiceController.isServiceActive.set(false)
         val fallbackActive = RenderServiceController.hasActiveFallbackDrain()
         if (!fallbackActive) {
-            RenderServiceController.isDrainLoopRunning.set(false)
-            val currentState = RenderServiceController.renderState.value
-            if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
-                val terminal = when (currentState) {
-                    is RenderState.Completed,
-                    is RenderState.Error,
-                    -> currentState
-                    else -> RenderState.Idle
-                }
-                RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
+            val shouldRestart = RenderServiceController.markServiceDestroyedCheckRestart()
+            if (shouldRestart) {
+                RenderServiceController.launchForegroundOrFallback(applicationContext)
             } else {
-                PurrMoNotifications.cancelProgressNotification(applicationContext)
+                val currentState = RenderServiceController.renderState.value
+                if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
+                    val terminal = when (currentState) {
+                        is RenderState.Completed,
+                        is RenderState.Error,
+                        -> currentState
+                        else -> RenderState.Idle
+                    }
+                    RenderServiceController.abortBatchSynchronously(applicationContext, terminal)
+                } else {
+                    PurrMoNotifications.cancelProgressNotification(applicationContext)
+                }
             }
+        } else {
+            RenderServiceController.isServiceActive.set(false)
         }
         drainJob?.cancel()
         notifUpdateJob?.cancel()
@@ -997,5 +1053,6 @@ class SlowMoRenderService : Service() {
         const val ACTION_CANCEL_CURRENT = "com.example.action.CANCEL_CURRENT_SLOWMO"
         const val ACTION_CANCEL_ALL = "com.example.action.CANCEL_ALL_SLOWMO"
         const val EXTRA_CANCEL_GENERATION = "extra_cancel_generation"
+        const val EXTRA_CANCEL_JOB_ID = "extra_cancel_job_id"
     }
 }

@@ -429,6 +429,46 @@ class TvSupportAndPickerTest {
             ),
         )
         assertEquals(
+            FullscreenTvKeyAction.PASS_THROUGH,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.MEDIA_REWIND,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = true,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.PASS_THROUGH,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.MEDIA_FAST_FORWARD,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = true,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_BACKWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.MEDIA_REWIND,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvKeyAction.SEEK_FORWARD,
+            StudioShortcutResolver.resolveFullscreenTvKey(
+                key = ShortcutKey.MEDIA_FAST_FORWARD,
+                isTelevisionMode = true,
+                controlsVisible = true,
+                showTrackPicker = false,
+                isSeekSliderFocused = false,
+            ),
+        )
+        assertEquals(
             FullscreenTvKeyAction.DISMISS_OVERLAY_OR_EXIT,
             StudioShortcutResolver.resolveFullscreenTvKey(
                 key = ShortcutKey.ESCAPE,

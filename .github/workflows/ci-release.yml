@@ -93,32 +93,8 @@ jobs:
               -dname "CN=PurrMo Debug,O=PurrMo,C=US"
           fi
 
-      - name: Run all 23 unit test suites (Optical Flow, Zero-Copy GPU, Engine & Thermal, Multi-Audio & Subtitles, 4K Audio Remux, Trim Wheel & Playback, Quality, Queue, Share, Progress, Benchmarks, Export Routing, FPS/Audio Sync, Hardware, Desktop Input, Tooltips, Android TV & Picker Fallback, Storage Security, Temp Cache, Fullscreen Player & Gestures, Licenses)
-        run: >-
-          gradle :app:testDebugUnitTest
-          --tests "com.example.DenseOpticalFlowTest"
-          --tests "com.example.ZeroCopyGpuConfigTest"
-          --tests "com.example.RenderEngineAndThermalTest"
-          --tests "com.example.MultiTrackAndSubtitleTest"
-          --tests "com.example.DynamicSampleBufferReaderTest"
-          --tests "com.example.TrimTimeWheelHelperTest"
-          --tests "com.example.TrimPlaybackControllerTest"
-          --tests "com.example.OutputResolutionHelperTest"
-          --tests "com.example.RenderQueueOperationsTest"
-          --tests "com.example.SharedVideoIntentParserTest"
-          --tests "com.example.RenderProgressTrackerTest"
-          --tests "com.example.ClipBenchmarkFormatterTest"
-          --tests "com.example.MediaExportRoutingTest"
-          --tests "com.example.FrameRateSchedulerTest"
-          --tests "com.example.DeviceHardwareInspectorTest"
-          --tests "com.example.StudioDesktopInputTest"
-          --tests "com.example.PurrTooltipPlacementTest"
-          --tests "com.example.TvSupportAndPickerTest"
-          --tests "com.example.ClipStorageSecurityTest"
-          --tests "com.example.PurrTempCacheAndZeroCopyTest"
-          --tests "com.example.FullscreenPlayerMathTest"
-          --tests "com.example.FullscreenGestureMathTest"
-          --tests "com.example.OpenSourceLicensesTest"
+      - name: Run all unit test suites (Gradle discovery)
+        run: gradle :app:testDebugUnitTest
 
       - name: Run Android Lint quality gate
         run: gradle :app:lintDebug

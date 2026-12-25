@@ -374,18 +374,6 @@ object PurrMoIcons {
         )
     }
 
-    val ScreenLockLandscape: ImageVector by lazy {
-        vector(
-            "ScreenLockLandscape",
-            false,
-            "M21,5H3C1.9,5 1,5.9 1,7v10c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V7C23,5.9 22.1,5 21,5z" +
-                "M19,17H5V7h14V17z" +
-                "M14.2,11v-0.8c0,-1.2 -1,-2.2 -2.2,-2.2s-2.2,1 -2.2,2.2V11c-0.4,0 -0.8,0.4 -0.8,0.8v3.4" +
-                "c0,0.4 0.4,0.8 0.8,0.8h4.4c0.4,0 0.8,-0.4 0.8,-0.8v-3.4C15,11.4 14.6,11 14.2,11z" +
-                "M13.2,11h-2.4v-0.8c0,-0.7 0.5,-1.2 1.2,-1.2s1.2,0.5 1.2,1.2V11z",
-        )
-    }
-
     val ScreenRotation: ImageVector by lazy {
         vector(
             "ScreenRotation",

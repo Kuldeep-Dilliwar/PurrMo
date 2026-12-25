@@ -169,4 +169,25 @@ class RenderCancelCoordinatorTest {
         assertTrue(coordinator.shouldAbortBatchForGeneration(gen2))
         assertTrue(coordinator.shouldAbortBatchForGeneration(-1L))
     }
+
+    @Test
+    fun soleActiveJobCancelAdvancesCancelledGenerationForFreshBatch() {
+        val coordinator = RenderCancelCoordinator()
+        val gen1 = coordinator.beginNewBatch()
+        val token1 = coordinator.registerJob(jobId = 10L, batchGeneration = gen1)
+
+        // Sole active job cancel (pending queue empty) uses cancelAll(active.jobId)
+        coordinator.cancelAll(activeJobId = 10L)
+
+        assertTrue(token1.get())
+        assertTrue(coordinator.isCurrentBatchCancelled())
+        assertTrue(coordinator.isBatchCancelled(gen1))
+
+        val gen2 = coordinator.beginNewBatch()
+        val token2 = coordinator.registerJob(jobId = 11L, batchGeneration = gen2)
+        assertFalse(coordinator.isCurrentBatchCancelled())
+        assertFalse(coordinator.isBatchCancelled(gen2))
+        assertTrue(coordinator.shouldCommitJobOutput(11L, gen2, token2))
+        assertFalse(coordinator.shouldCommitJobOutput(10L, gen1, token1))
+    }
 }
