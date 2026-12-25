@@ -363,9 +363,13 @@ fun VideoPlayerStage(
                     )
                     seekSafely(preparedPlayer, scrubTarget)
                 } else if (resumeSnapshot != null) {
-                    val rawEnd = if (currentTrimEnd == Long.MAX_VALUE) dur else currentTrimEnd
-                    val effectiveEnd = if (rawEnd > startTarget) rawEnd else dur.coerceAtLeast(startTarget)
-                    val resumeTarget = resumeSnapshot.coerceIn(startTarget, effectiveEnd)
+                    val resumeTarget = if (dur > 0L) {
+                        val rawEnd = if (currentTrimEnd == Long.MAX_VALUE) dur else currentTrimEnd
+                        val effectiveEnd = if (rawEnd > startTarget) rawEnd else dur.coerceAtLeast(startTarget)
+                        resumeSnapshot.coerceIn(startTarget, effectiveEnd)
+                    } else {
+                        resumeSnapshot.coerceAtLeast(startTarget)
+                    }
                     absolutePosMs = resumeTarget
                     latestOnAbsolutePos?.invoke(resumeTarget)
                     latestOnResumeConsumed?.invoke()

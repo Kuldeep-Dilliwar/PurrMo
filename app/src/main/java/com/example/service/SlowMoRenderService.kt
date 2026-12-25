@@ -82,6 +82,7 @@ object RenderServiceController {
     val queueSnapshot: StateFlow<RenderQueueSnapshot> = _queueSnapshot.asStateFlow()
 
     internal val cancelCoordinator = RenderCancelCoordinator()
+    private val drainCoordinator = DrainOwnershipCoordinator()
     internal val isServiceActive = AtomicBoolean(false)
     internal val isDrainLoopRunning = AtomicBoolean(false)
 
@@ -480,39 +481,55 @@ object RenderServiceController {
         activeJobInternal != null
     }
 
-    internal fun hasUncancelledPendingJobs(): Boolean = synchronized(lock) {
+    private fun hasUncancelledPendingJobsLocked(): Boolean =
         pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+
+    internal fun claimServiceActive(currentInstanceToken: Long): Long = synchronized(lock) {
+        val token = drainCoordinator.claimService(currentInstanceToken)
+        isServiceActive.set(drainCoordinator.isServiceActive())
+        token
     }
 
-    internal fun markDrainLoopStoppedAndCheckPending(): Boolean = synchronized(lock) {
-        isDrainLoopRunning.set(false)
-        pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+    internal fun tryClaimDrainLoop(isFallback: Boolean): Long? = synchronized(lock) {
+        val token = drainCoordinator.tryClaimDrain(isFallback)
+        isDrainLoopRunning.set(drainCoordinator.isDrainRunning())
+        token
     }
 
-    internal fun tryMarkServiceIdle(): Boolean = synchronized(lock) {
-        if (pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }) {
-            false
-        } else {
-            isServiceActive.set(false)
-            true
-        }
+    internal fun markDrainLoopStoppedAndCheckPending(drainToken: Long): DrainExitOutcome = synchronized(lock) {
+        val outcome = drainCoordinator.exitDrain(drainToken, hasUncancelledPendingJobsLocked())
+        isDrainLoopRunning.set(drainCoordinator.isDrainRunning())
+        outcome
     }
 
-    internal fun markServiceDestroyedCheckRestart(): Boolean = synchronized(lock) {
-        isServiceActive.set(false)
-        if (hasActiveFallbackDrain()) return@synchronized false
-        isDrainLoopRunning.set(false)
-        pendingQueueInternal.any { !cancelCoordinator.isJobCancelled(it.jobId, it.batchGeneration) }
+    internal fun tryMarkServiceIdle(serviceToken: Long): ServiceIdleOutcome = synchronized(lock) {
+        val outcome = drainCoordinator.tryMarkServiceIdle(
+            serviceToken = serviceToken,
+            hasActiveJob = activeJobInternal != null,
+            hasUncancelledPending = hasUncancelledPendingJobsLocked(),
+        )
+        isServiceActive.set(drainCoordinator.isServiceActive())
+        outcome
+    }
+
+    internal fun onServiceDestroyed(serviceToken: Long): ServiceDestroyOutcome = synchronized(lock) {
+        val outcome = drainCoordinator.onServiceDestroyed(
+            serviceToken = serviceToken,
+            hasActiveFallbackDrain = hasActiveFallbackDrain(),
+            hasUncancelledPending = hasUncancelledPendingJobsLocked(),
+        )
+        isServiceActive.set(drainCoordinator.isServiceActive())
+        isDrainLoopRunning.set(drainCoordinator.isDrainRunning())
+        outcome
     }
 
     internal fun hasActiveFallbackDrain(): Boolean = fallbackDrainJob?.isActive == true
 
     internal fun runInProcessQueueFallback(appContext: Context) {
-        if (isDrainLoopRunning.getAndSet(true)) return
+        val drainToken = tryClaimDrainLoop(isFallback = true) ?: return
         fallbackDrainJob?.cancel()
         fallbackDrainJob = fallbackScope.launch {
             var wakeLock: PowerManager.WakeLock? = null
-            var shouldRestart = false
             try {
                 while (true) {
                     val job = pollNextJob() ?: break
@@ -533,10 +550,9 @@ object RenderServiceController {
                 }
             } finally {
                 releaseSafeWakeLock(wakeLock)
-                shouldRestart = markDrainLoopStoppedAndCheckPending()
-            }
-            if (shouldRestart) {
-                launchForegroundOrFallback(appContext)
+                if (markDrainLoopStoppedAndCheckPending(drainToken) == DrainExitOutcome.RESTART_PENDING) {
+                    launchForegroundOrFallback(appContext)
+                }
             }
         }
     }
@@ -740,6 +756,7 @@ class SlowMoRenderService : Service() {
     private var drainJob: Job? = null
     private var notifUpdateJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var serviceToken: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -803,11 +820,11 @@ class SlowMoRenderService : Service() {
 
                 if (!promoted) {
                     RenderServiceController.runInProcessQueueFallback(applicationContext)
-                    finishServiceCleanly()
+                    stopUnpromotedService()
                     return START_NOT_STICKY
                 }
 
-                RenderServiceController.isServiceActive.set(true)
+                serviceToken = RenderServiceController.claimServiceActive(serviceToken)
                 ensureDrainLoopRunning()
                 return START_NOT_STICKY
             }
@@ -826,7 +843,7 @@ class SlowMoRenderService : Service() {
 
     private fun ensureDrainLoopRunning() {
         if (drainJob?.isActive == true) return
-        if (!RenderServiceController.isDrainLoopRunning.compareAndSet(false, true)) return
+        val drainToken = RenderServiceController.tryClaimDrainLoop(isFallback = false) ?: return
 
         drainJob = serviceScope.launch {
             try {
@@ -865,11 +882,14 @@ class SlowMoRenderService : Service() {
                     RenderServiceController.updateState(RenderState.Idle)
                 }
             } finally {
-                val shouldRestart = RenderServiceController.markDrainLoopStoppedAndCheckPending()
-                if (shouldRestart) {
-                    RenderServiceController.launchForegroundOrFallback(applicationContext)
-                } else {
-                    finishServiceCleanly()
+                when (RenderServiceController.markDrainLoopStoppedAndCheckPending(drainToken)) {
+                    DrainExitOutcome.STALE_LOOP -> Unit
+                    DrainExitOutcome.RESTART_PENDING -> {
+                        RenderServiceController.launchForegroundOrFallback(applicationContext)
+                    }
+                    DrainExitOutcome.IDLE -> {
+                        finishServiceCleanly()
+                    }
                 }
             }
         }
@@ -975,11 +995,28 @@ class SlowMoRenderService : Service() {
         }
     }
 
-    private fun finishServiceCleanly() {
-        if (!RenderServiceController.tryMarkServiceIdle()) {
-            RenderServiceController.launchForegroundOrFallback(applicationContext)
-            return
+    private fun stopUnpromotedService() {
+        RenderServiceController.releaseSafeWakeLock(wakeLock)
+        wakeLock = null
+        notifUpdateJob?.cancel()
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
+        stopSelf()
+    }
+
+    private fun finishServiceCleanly() {
+        when (RenderServiceController.tryMarkServiceIdle(serviceToken)) {
+            ServiceIdleOutcome.STALE_SERVICE,
+            ServiceIdleOutcome.KEEP_ALIVE,
+            -> return
+            ServiceIdleOutcome.RESTART_PENDING -> {
+                RenderServiceController.launchForegroundOrFallback(applicationContext)
+                return
+            }
+            ServiceIdleOutcome.MARKED_IDLE -> Unit
+        }
+        serviceToken = 0L
         RenderServiceController.releaseSafeWakeLock(wakeLock)
         wakeLock = null
         notifUpdateJob?.cancel()
@@ -1015,12 +1052,16 @@ class SlowMoRenderService : Service() {
     }
 
     override fun onDestroy() {
-        val fallbackActive = RenderServiceController.hasActiveFallbackDrain()
-        if (!fallbackActive) {
-            val shouldRestart = RenderServiceController.markServiceDestroyedCheckRestart()
-            if (shouldRestart) {
+        val currentServiceToken = serviceToken
+        serviceToken = 0L
+        when (RenderServiceController.onServiceDestroyed(currentServiceToken)) {
+            ServiceDestroyOutcome.STALE_SERVICE,
+            ServiceDestroyOutcome.KEEP_FALLBACK_ALIVE,
+            -> Unit
+            ServiceDestroyOutcome.RESTART_PENDING -> {
                 RenderServiceController.launchForegroundOrFallback(applicationContext)
-            } else {
+            }
+            ServiceDestroyOutcome.CLEANUP_OR_ABORT -> {
                 val currentState = RenderServiceController.renderState.value
                 if (RenderServiceController.hasQueuedOrActive() || currentState is RenderState.Rendering) {
                     val terminal = when (currentState) {
@@ -1034,8 +1075,6 @@ class SlowMoRenderService : Service() {
                     PurrMoNotifications.cancelProgressNotification(applicationContext)
                 }
             }
-        } else {
-            RenderServiceController.isServiceActive.set(false)
         }
         drainJob?.cancel()
         notifUpdateJob?.cancel()

@@ -300,6 +300,17 @@ private fun PurrMoAppShell(
         }
         lastDetailClipUri = activeDetailUri
     }
+    val completedResultUri = remember(uiState.renderState) {
+        (uiState.renderState as? RenderState.Completed)?.clip?.filePath?.let { Uri.fromFile(File(it)) }
+    }
+    var lastCompletedResultUri by remember { mutableStateOf<Uri?>(completedResultUri) }
+    LaunchedEffect(completedResultUri) {
+        val previousUri = lastCompletedResultUri
+        if (previousUri != null && previousUri != completedResultUri) {
+            fullscreenResumePositions = fullscreenResumePositions - previousUri
+        }
+        lastCompletedResultUri = completedResultUri
+    }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4"),

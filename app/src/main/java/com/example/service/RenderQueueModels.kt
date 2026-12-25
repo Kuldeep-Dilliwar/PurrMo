@@ -228,6 +228,121 @@ fun resolveCancelCurrentOutcome(
     else -> CancelCurrentOutcome.CANCELLING_SINGLE
 }
 
+enum class DrainExitOutcome {
+    STALE_LOOP,
+    IDLE,
+    RESTART_PENDING,
+}
+
+enum class ServiceIdleOutcome {
+    STALE_SERVICE,
+    KEEP_ALIVE,
+    RESTART_PENDING,
+    MARKED_IDLE,
+}
+
+enum class ServiceDestroyOutcome {
+    STALE_SERVICE,
+    KEEP_FALLBACK_ALIVE,
+    RESTART_PENDING,
+    CLEANUP_OR_ABORT,
+}
+
+/**
+ * Pure-Kotlin ownership coordinator guaranteeing that stale unwinding drain loops and dying
+ * foreground service instances can never clobber a freshly restarted service or drain loop.
+ */
+class DrainOwnershipCoordinator {
+    private var nextDrainToken: Long = 1L
+    private var activeDrainToken: Long = 0L
+    private var activeDrainIsFallback: Boolean = false
+    private var nextServiceToken: Long = 1L
+    private var activeServiceToken: Long = 0L
+
+    fun claimService(currentInstanceToken: Long): Long {
+        if (currentInstanceToken != 0L && currentInstanceToken == activeServiceToken) {
+            return currentInstanceToken
+        }
+        val token = nextServiceToken++
+        activeServiceToken = token
+        return token
+    }
+
+    fun isServiceActive(): Boolean = activeServiceToken != 0L
+
+    fun isDrainRunning(): Boolean = activeDrainToken != 0L
+
+    fun tryClaimDrain(isFallback: Boolean): Long? {
+        if (activeDrainToken != 0L) return null
+        val token = nextDrainToken++
+        activeDrainToken = token
+        activeDrainIsFallback = isFallback
+        return token
+    }
+
+    fun exitDrain(token: Long, hasUncancelledPending: Boolean): DrainExitOutcome {
+        if (token == 0L || activeDrainToken != token) {
+            return DrainExitOutcome.STALE_LOOP
+        }
+        activeDrainToken = 0L
+        activeDrainIsFallback = false
+        return if (hasUncancelledPending) {
+            DrainExitOutcome.RESTART_PENDING
+        } else {
+            DrainExitOutcome.IDLE
+        }
+    }
+
+    fun tryMarkServiceIdle(
+        serviceToken: Long,
+        hasActiveJob: Boolean,
+        hasUncancelledPending: Boolean,
+    ): ServiceIdleOutcome {
+        if (serviceToken == 0L && activeServiceToken != 0L) {
+            return ServiceIdleOutcome.STALE_SERVICE
+        }
+        if (serviceToken != 0L && activeServiceToken != serviceToken) {
+            return ServiceIdleOutcome.STALE_SERVICE
+        }
+        if (hasUncancelledPending) {
+            return if (activeDrainToken == 0L) {
+                ServiceIdleOutcome.RESTART_PENDING
+            } else {
+                ServiceIdleOutcome.KEEP_ALIVE
+            }
+        }
+        if (hasActiveJob) {
+            return ServiceIdleOutcome.KEEP_ALIVE
+        }
+        activeServiceToken = 0L
+        return ServiceIdleOutcome.MARKED_IDLE
+    }
+
+    fun onServiceDestroyed(
+        serviceToken: Long,
+        hasActiveFallbackDrain: Boolean,
+        hasUncancelledPending: Boolean,
+    ): ServiceDestroyOutcome {
+        if (serviceToken == 0L && activeServiceToken != 0L) {
+            return ServiceDestroyOutcome.STALE_SERVICE
+        }
+        if (activeServiceToken != 0L && activeServiceToken != serviceToken) {
+            return ServiceDestroyOutcome.STALE_SERVICE
+        }
+        activeServiceToken = 0L
+        if (hasActiveFallbackDrain || activeDrainIsFallback) {
+            return ServiceDestroyOutcome.KEEP_FALLBACK_ALIVE
+        }
+        activeDrainToken = 0L
+        activeDrainIsFallback = false
+        return if (hasUncancelledPending) {
+            ServiceDestroyOutcome.RESTART_PENDING
+        } else {
+            ServiceDestroyOutcome.CLEANUP_OR_ABORT
+        }
+    }
+}
+
 /**
  * Pure, deterministic list operations for editing the PurrMo render queue priority.
  */

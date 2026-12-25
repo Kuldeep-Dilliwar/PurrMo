@@ -567,5 +567,54 @@ class TvSupportAndPickerTest {
                 showSpeedStrip = false,
             ),
         )
+        // Non-TV restores root hidden anchor only when controls auto-hide
+        assertEquals(
+            FullscreenTvFocusTarget.ROOT_HIDDEN_ANCHOR,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = false,
+                wasControlsVisible = true,
+                controlsVisible = false,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.NONE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = false,
+                wasControlsVisible = true,
+                controlsVisible = false,
+                wasTrackPickerOpen = false,
+                showTrackPicker = true,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.NONE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = false,
+                wasControlsVisible = true,
+                controlsVisible = true,
+                wasTrackPickerOpen = true,
+                showTrackPicker = false,
+                wasSpeedStripOpen = false,
+                showSpeedStrip = false,
+            ),
+        )
+        assertEquals(
+            FullscreenTvFocusTarget.NONE,
+            StudioShortcutResolver.resolveFullscreenRestoreTarget(
+                isTelevisionMode = false,
+                wasControlsVisible = true,
+                controlsVisible = true,
+                wasTrackPickerOpen = false,
+                showTrackPicker = false,
+                wasSpeedStripOpen = true,
+                showSpeedStrip = false,
+            ),
+        )
     }
 }

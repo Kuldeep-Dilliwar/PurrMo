@@ -315,7 +315,14 @@ object StudioShortcutResolver {
         wasSpeedStripOpen: Boolean,
         showSpeedStrip: Boolean,
     ): FullscreenTvFocusTarget {
-        if (!isTelevisionMode || showTrackPicker) return FullscreenTvFocusTarget.NONE
+        if (showTrackPicker) return FullscreenTvFocusTarget.NONE
+        if (!isTelevisionMode) {
+            return if (wasControlsVisible && !controlsVisible) {
+                FullscreenTvFocusTarget.ROOT_HIDDEN_ANCHOR
+            } else {
+                FullscreenTvFocusTarget.NONE
+            }
+        }
         return when {
             wasTrackPickerOpen -> FullscreenTvFocusTarget.TRACKS_BUTTON
             wasSpeedStripOpen && !showSpeedStrip && controlsVisible -> FullscreenTvFocusTarget.SPEED_BUTTON
